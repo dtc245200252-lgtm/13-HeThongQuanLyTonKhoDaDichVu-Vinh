@@ -207,3 +207,4 @@ public sealed class InventoryService(InventoryRepository repo, ILogger<Inventory
             i.Version,
             i.UpdatedAt);
 }
+

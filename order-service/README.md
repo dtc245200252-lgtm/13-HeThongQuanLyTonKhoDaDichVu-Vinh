@@ -8,3 +8,4 @@ order-service/
 ├── Order.Tests/        # Unit Tests + Testcontainers Integration Tests cho Order Service
 └── Dockerfile          # Multi-stage Dockerfile .NET 10 Alpine + HEALTHCHECK
 ```
+

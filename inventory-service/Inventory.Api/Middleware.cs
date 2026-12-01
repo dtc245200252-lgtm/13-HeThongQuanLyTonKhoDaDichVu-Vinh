@@ -90,6 +90,12 @@ public sealed class TraceAndErrorMiddleware(RequestDelegate next, IConfiguration
 
     public async Task InvokeAsync(HttpContext context)
     {
+        if (context.Request.ContentType?.StartsWith("application/grpc", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            await next(context);
+            return;
+        }
+
         var traceId = context.Request.Headers["X-Trace-Id"].FirstOrDefault();
         if (string.IsNullOrWhiteSpace(traceId))
             traceId = Activity.Current?.TraceId.ToString()[..16] ?? Guid.NewGuid().ToString("N")[..16];
@@ -160,3 +166,4 @@ public sealed class TraceAndErrorMiddleware(RequestDelegate next, IConfiguration
         Console.WriteLine(JsonSerializer.Serialize(entry));
     }
 }
+

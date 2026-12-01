@@ -1,0 +1,84 @@
+syntax = "proto3";
+
+package inventory.v1;
+
+option csharp_namespace = "Inventory.Grpc.V1";
+
+service InventoryService {
+  // 2.5: Kiểm tra tồn kho khả dụng (chỉ đọc, không thay đổi dữ liệu)
+  rpc CheckStock (CheckStockRequest) returns (CheckStockResponse);
+
+  // 2.6 & 2.7: Giữ hàng trong 1 transaction (tất cả hoặc không gì cả, idempotent theo order_id)
+  rpc ReserveStock (ReserveStockRequest) returns (ReserveStockResponse);
+
+  // 2.8: Giải phóng hàng đang RESERVED về lại available_qty (gọi lặp không lỗi)
+  rpc ReleaseStock (ReleaseStockRequest) returns (ReleaseStockResponse);
+
+  // Tùy chọn 2.1: Chốt xuất kho chính thức từ RESERVED -> COMMITTED
+  rpc CommitStock (CommitStockRequest) returns (CommitStockResponse);
+}
+
+message StockItem {
+  int64 product_id = 1;
+  int32 quantity = 2;
+}
+
+message StockShortage {
+  int64 product_id = 1;
+  string sku = 2;
+  int32 requested_qty = 3;
+  int32 available_qty = 4;
+}
+
+message ItemQuote {
+  int64 product_id = 1;
+  string sku = 2;
+  string product_name = 3;
+  double unit_price = 4;
+  int32 available_qty = 5;
+}
+
+message CheckStockRequest {
+  string order_id = 1;
+  repeated StockItem items = 2;
+}
+
+message CheckStockResponse {
+  bool success = 1;
+  string reason = 2;
+  repeated StockShortage shortages = 3;
+  repeated ItemQuote quotes = 4;
+}
+
+message ReserveStockRequest {
+  string order_id = 1;
+  repeated StockItem items = 2;
+}
+
+message ReserveStockResponse {
+  bool success = 1;
+  string reason = 2;
+  bool is_idempotent = 3;
+  repeated StockShortage shortages = 4;
+}
+
+message ReleaseStockRequest {
+  string order_id = 1;
+  string reason = 2;
+}
+
+message ReleaseStockResponse {
+  bool success = 1;
+  string reason = 2;
+  int32 released_items = 3;
+}
+
+message CommitStockRequest {
+  string order_id = 1;
+}
+
+message CommitStockResponse {
+  bool success = 1;
+  string reason = 2;
+  int32 committed_items = 3;
+}

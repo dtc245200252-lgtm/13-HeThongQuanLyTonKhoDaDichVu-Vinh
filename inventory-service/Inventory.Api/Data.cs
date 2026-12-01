@@ -194,3 +194,4 @@ public sealed class InventoryRepository(InventoryDbContext db)
         await db.SaveChangesAsync(ct);
     }
 }
+
