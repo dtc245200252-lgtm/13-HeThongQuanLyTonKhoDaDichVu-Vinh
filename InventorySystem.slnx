@@ -1,9 +1,6 @@
 <Solution>
-  <Folder Name="/inventory-service/" />
-  <Folder Name="/inventory-service/src/">
-    <Project Path="inventory-service/src/Inventory.Api/Inventory.Api.csproj" />
-  </Folder>
-  <Folder Name="/inventory-service/tests/">
-    <Project Path="inventory-service/tests/Inventory.Tests/Inventory.Tests.csproj" />
+  <Folder Name="/inventory-service/">
+    <Project Path="inventory-service/Inventory.Api/Inventory.Api.csproj" />
+    <Project Path="inventory-service/Inventory.Tests/Inventory.Tests.csproj" />
   </Folder>
 </Solution>
