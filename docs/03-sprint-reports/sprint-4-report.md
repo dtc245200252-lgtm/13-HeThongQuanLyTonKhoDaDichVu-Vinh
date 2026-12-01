@@ -6,3 +6,4 @@
 - Hoàn thiện API tra cứu đơn hàng/sản phẩm, Scheduler dọn đơn `PENDING` quá hạn.
 - Báo cáo kiểm thử chịu tải đồng thời 100–200 người dùng (k6), quy tắc Cảnh báo (Alerting) và Dashboard tổng hợp `"System Overview"`.
 - Kiểm thử gây lỗi thực tế (tắt Inventory, bơm tải) và tổng kết bàn giao tài liệu bảo vệ tại `docs/04-defense-ictu/`.
+

@@ -29,3 +29,4 @@ CREATE TABLE IF NOT EXISTS stock_reservations (
 
 CREATE INDEX IF NOT EXISTS idx_reservations_product_id ON stock_reservations(product_id);
 CREATE INDEX IF NOT EXISTS idx_reservations_order_id ON stock_reservations(order_id);
+

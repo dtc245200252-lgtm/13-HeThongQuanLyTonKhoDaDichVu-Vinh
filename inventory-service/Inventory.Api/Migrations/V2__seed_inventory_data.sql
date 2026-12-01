@@ -47,3 +47,4 @@ SELECT 'ORD-SEED-001', p.id, 2, 'RESERVED'
 FROM products p
 WHERE p.sku = 'SKU-CAM-015'
 ON CONFLICT (order_id, product_id) DO NOTHING;
+

@@ -95,3 +95,4 @@ public sealed record ErrorResponse(
     [property: JsonPropertyName("message")] string Message,
     [property: JsonPropertyName("details")] object? Details,
     [property: JsonPropertyName("trace_id")] string TraceId);
+

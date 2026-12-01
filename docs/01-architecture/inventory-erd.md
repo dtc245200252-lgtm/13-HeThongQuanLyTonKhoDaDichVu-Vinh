@@ -49,3 +49,4 @@ erDiagram
 | `stock_reservations` | `idx_reservations_product_id`, `idx_reservations_order_id` | Tối ưu truy vấn theo sản phẩm và theo đơn hàng. |
 
 *(Lưu ý: Tại Sprint 3 sẽ bổ sung `order-erd.md` và tại Sprint 4 bổ sung `sequence-flows.md` ngay trong thư mục này).*
+

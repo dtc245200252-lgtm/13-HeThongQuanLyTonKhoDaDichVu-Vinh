@@ -101,8 +101,10 @@ dotnet test InventorySystem.slnx
   - Đã tạo nhóm **`De Tai 13 - Quan Ly Ton Kho`** trong `pgAdmin 4` (`Inventory DB 5434`, `Order DB 5433`).
   - Thao tác trên `inventory_db`: Tạo SP demo `id = 16` (`SKU-DEMO-016`, tồn kho sau điều chỉnh = `22`, `version = 3`); sửa trực tiếp bảng `products` dòng `id = 1` (`SKU-LAP-001`) cột `description` thành `'Core i5-1335U, 16GB RAM, 512GB SSD [Kiem ke pgAdmin S1]'` và đối chiếu khớp qua `GET /products/1`.
 
-### Sprint 2 — Inventory Service độc lập & Giao tiếp gRPC *(Chờ triển khai)*
-- Báo cáo chi tiết sẽ cập nhật tại `docs/03-sprint-reports/sprint-2-report.md`.
+### Sprint 2 — Inventory Service độc lập & Giao tiếp gRPC *(Đang thực hiện: Hoàn thành nửa đầu 2.1 → 2.8)*
+- **Chi tiết báo cáo:** Xem tại `docs/03-sprint-reports/sprint-2-report.md`.
+- **Đã hoàn thành (2.1 – 2.8):** Hợp đồng `proto/inventory.proto`, bảng mã lỗi gRPC, sinh stub C# & `buf lint`, mở gRPC Server cổng `9090` (`grpc.health.v1` + Reflection), cài đặt & kiểm thử `CheckStock`, `ReserveStock` (khóa dòng chống deadlock + Idempotent), `ReleaseStock` và `CommitStock` (**13/13 PASS**).
+- **Còn lại nửa sau (2.9 – 2.15):** Test biên 2.9, Concurrency 50–100 luồng (2.10), gRPC Interceptor (2.11), Prometheus gRPC metrics (2.12), Dashboard Grafana `"Inventory Service"` (2.13), `grpcurl` examples & Demo chốt Sprint 2 (2.14 – 2.15).
 
 ### Sprint 3 — Order Service & Tích hợp gRPC *(Chờ triển khai)*
 - Báo cáo chi tiết sẽ cập nhật tại `docs/03-sprint-reports/sprint-3-report.md`.

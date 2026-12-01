@@ -1,9 +1,23 @@
 using Inventory.Api;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Prometheus;
 using Scalar.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
+
+// 2.4: Mở song song cổng REST (8081 - HTTP/1.1) và cổng gRPC (9090 - HTTP/2 h2c)
+if (builder.Configuration.GetValue("Kestrel:EnableDualPorts", true))
+{
+    var restPort = builder.Configuration.GetValue("Kestrel:RestPort", 8081);
+    var grpcPort = builder.Configuration.GetValue("Kestrel:GrpcPort", 9090);
+    builder.WebHost.ConfigureKestrel(options =>
+    {
+        options.ListenAnyIP(restPort, lo => lo.Protocols = HttpProtocols.Http1);
+        options.ListenAnyIP(grpcPort, lo => lo.Protocols = HttpProtocols.Http2);
+    });
+}
 
 var serviceName = builder.Configuration["Service:Name"] ?? "inventory-service";
 builder.Logging.ClearProviders();
@@ -20,6 +34,12 @@ builder.Services.AddScoped<InventoryRepository>();
 builder.Services.AddScoped<ProductService>();
 builder.Services.AddScoped<InventoryService>();
 builder.Services.AddOpenApi();
+
+// Đăng ký dịch vụ gRPC + chuẩn Health Check grpc.health.v1 + Reflection
+builder.Services.AddGrpc();
+builder.Services.AddGrpcReflection();
+builder.Services.AddGrpcHealthChecks()
+    .AddCheck("self", () => HealthCheckResult.Healthy("Inventory gRPC Server is healthy."));
 
 var app = builder.Build();
 
@@ -41,11 +61,20 @@ app.MapOpenApi();
 app.MapScalarApiReference("/docs");
 app.MapMetrics("/metrics");
 
-// Health Check
+// gRPC Endpoints (Cổng 9090)
+app.MapGrpcService<InventoryGrpcService>();
+app.MapGrpcHealthChecksService();
+if (app.Environment.IsDevelopment() || app.Configuration.GetValue("Grpc:EnableReflection", true))
+{
+    app.MapGrpcReflectionService();
+}
+
+// REST Health Check (Cổng 8081)
 app.MapGet("/health", () => Results.Ok(new
 {
     service = "inventory-service",
     status = "UP",
+    grpcPort = app.Configuration.GetValue("Kestrel:GrpcPort", 9090),
     timestamp = DateTimeOffset.UtcNow
 })).WithTags("Health");
 

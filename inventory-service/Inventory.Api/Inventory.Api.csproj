@@ -7,6 +7,9 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Grpc.AspNetCore" Version="2.85.0" />
+    <PackageReference Include="Grpc.AspNetCore.HealthChecks" Version="2.85.0" />
+    <PackageReference Include="Grpc.AspNetCore.Server.Reflection" Version="2.85.0" />
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.*" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.*" />
     <PackageReference Include="prometheus-net.AspNetCore" Version="8.2.1" />
@@ -14,6 +17,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Protobuf Include="..\..\proto\inventory.proto" GrpcServices="Both" Link="Protos\inventory.proto" />
     <None Include="Migrations\*.sql" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

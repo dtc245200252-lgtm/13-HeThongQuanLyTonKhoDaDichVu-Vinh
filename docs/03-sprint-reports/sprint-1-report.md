@@ -38,3 +38,4 @@
 
 - **Kết nối đã tạo**: Nhóm `De Tai 13 - Quan Ly Ton Kho` gồm `Inventory DB (Port 5434)` và `Order DB (Port 5433)`.
 - **Dữ liệu đã chỉnh**: Bảng `products`, dòng `id = 1` (`SKU-LAP-001`) -> sửa cột `description` thành `'Core i5-1335U, 16GB RAM, 512GB SSD [Kiem ke pgAdmin S1]'` và đối chiếu khớp qua `GET /products/1`.
+
