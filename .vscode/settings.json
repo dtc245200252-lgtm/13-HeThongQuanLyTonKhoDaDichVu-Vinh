@@ -1,0 +1,9 @@
+{
+  "explorer.openEditors.visible": 0,
+  "explorer.compactFolders": false,
+  "search.exclude": {
+    "**/bin": true,
+    "**/obj": true,
+    "**/TestResults": true
+  }
+}
