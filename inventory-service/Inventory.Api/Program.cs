@@ -35,8 +35,12 @@ builder.Services.AddScoped<ProductService>();
 builder.Services.AddScoped<InventoryService>();
 builder.Services.AddOpenApi();
 
-// Đăng ký dịch vụ gRPC + chuẩn Health Check grpc.health.v1 + Reflection
-builder.Services.AddGrpc();
+// Đăng ký dịch vụ gRPC + Interceptor (2.11) + chuẩn Health Check grpc.health.v1 + Reflection
+builder.Services.AddSingleton<GrpcObservabilityInterceptor>();
+builder.Services.AddGrpc(options =>
+{
+    options.Interceptors.Add<GrpcObservabilityInterceptor>();
+});
 builder.Services.AddGrpcReflection();
 builder.Services.AddGrpcHealthChecks()
     .AddCheck("self", () => HealthCheckResult.Healthy("Inventory gRPC Server is healthy."));
@@ -51,6 +55,11 @@ if (app.Configuration.GetValue("Database:AutoMigrate", true) && !string.IsNullOr
         migrationDir = Path.Combine(app.Environment.ContentRootPath, "Migrations");
 
     await SqlMigrator.RunAsync(connString, migrationDir, app.Logger);
+
+    using var scope = app.Services.CreateScope();
+    var db = scope.ServiceProvider.GetRequiredService<InventoryDbContext>();
+    InventoryMetrics.ActiveReservationsGauge.Set(
+        await db.StockReservations.CountAsync(r => r.Status == "RESERVED"));
 }
 
 app.UseMiddleware<TraceAndErrorMiddleware>();

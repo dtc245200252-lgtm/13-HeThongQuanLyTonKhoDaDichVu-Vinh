@@ -11,14 +11,14 @@ Hệ thống phân tán gồm **Order Service** và **Inventory Service** giao t
 | Nhu cầu tra cứu | Nơi mở xem ngay | Sprint cập nhật |
 |---|---|---|
 | **Chạy toàn bộ hệ thống & xem biến môi trường** | `docker-compose.yml`, `.env.example` | Sprint 1 → 4 |
-| **Code API & Nghiệp vụ Tồn kho (REST + gRPC)** | `inventory-service/Inventory.Api/Program.cs`, `Services.cs`, `Data.cs`, `Models.cs` | Sprint 1, 2, 4 |
+| **Code API & Nghiệp vụ Tồn kho (REST + gRPC)** | `inventory-service/Inventory.Api/Program.cs`, `GrpcService.cs`, `Services.cs`, `Data.cs` | Sprint 1, 2, 4 |
 | **Script tạo bảng & dữ liệu mẫu Inventory DB** | `inventory-service/Inventory.Api/Migrations/` (`V1`, `V2`) | Sprint 1 |
 | **Kiểm thử tự động Inventory (Unit + Testcontainers)** | `inventory-service/Inventory.Tests/` (`UnitTests.cs`, `IntegrationTests.cs`) | Sprint 1, 2 |
 | **Hợp đồng giao tiếp `.proto` giữa 2 dịch vụ** | `proto/` (`inventory.proto`) | Sprint 2, 3 |
 | **Code API & Nghiệp vụ Đơn hàng + gRPC Client** | `order-service/` (`Order.Api`, `Order.Tests`) | Sprint 3, 4 |
 | **Cấu hình Prometheus, Grafana Dashboard, Loki** | `infra/prometheus/`, `infra/grafana/`, `infra/loki/`, `infra/promtail/` | Sprint 1 → 4 |
 | **Sơ đồ thiết kế CSDL (ERD) & Luồng Sequence** | `docs/01-architecture/` (`inventory-erd.md`, ...) | Sprint 1, 3, 4 |
-| **Bảng mã lỗi chuẩn & Bộ test Postman / grpcurl** | `docs/02-api-and-postman/` (`error-codes.md`, `*.postman_collection.json`) | Sprint 1 → 4 |
+| **Bảng mã lỗi chuẩn & Bộ test Postman / grpcurl** | `docs/02-api-and-postman/` (`error-codes.md`, `grpc-examples.md`, `*.postman_collection.json`) | Sprint 1 → 4 |
 | **Báo cáo Kiểm thử, Biên bản Demo & pgAdmin từng Sprint** | `docs/03-sprint-reports/` (`sprint-1-report.md` → `sprint-4-report.md`) | Sprint 1 → 4 |
 | **Hướng dẫn vận hành, Báo cáo Word ICTU & Slide bảo vệ** | `docs/04-defense-ictu/` (`deploy.md`, Word ICTU, Slide `.pptx`) | Sprint 4 (4.16 – 4.17) |
 
@@ -42,6 +42,7 @@ Hệ thống phân tán gồm **Order Service** và **Inventory Service** giao t
 │   │   ├── Models.cs                  # Entities + record DTOs
 │   │   ├── Data.cs                    # InventoryDbContext + SqlMigrator + Repositories
 │   │   ├── Services.cs                # ProductService + InventoryService (Optimistic Lock)
+│   │   ├── GrpcService.cs             # InventoryGrpcService + Interceptor + Prometheus gRPC Metrics
 │   │   ├── Middleware.cs              # Chuẩn hóa lỗi {code, message, details, trace_id} + JSON Log
 │   │   ├── Program.cs                 # Hosting + Minimal API Endpoints + Metrics + Scalar /docs
 │   │   ├── appsettings.json
@@ -63,11 +64,11 @@ Hệ thống phân tán gồm **Order Service** và **Inventory Service** giao t
 | Thành phần | Cổng | Đường dẫn Web / Kết nối | Tài khoản / Ghi chú |
 |---|---:|---|---|
 | **Inventory API & Giao diện Test** | `8081` | `http://localhost:8081/docs` | Giao diện Scalar bấm nút gửi Request trực tiếp; `/products`, `/inventory`, `/metrics` |
-| **Inventory gRPC** | `9090` | `localhost:9090` | Mở tại Sprint 2 |
+| **Inventory gRPC** | `9090` | `localhost:9090` (`inventory.v1.InventoryService`) | Đã mở Health Check `grpc.health.v1` & Server Reflection (`grpcurl`) |
 | **Order Service (REST)** | `8080` | `http://localhost:8080/docs` | Mở tại Sprint 3 |
 | **Inventory DB (PostgreSQL 17)** | `5434` | `localhost:5434` (`inventory_db`) | `inventory_user` / `inventory_pass_2026` (Đã gắn vào `pgAdmin 4`) |
 | **Order DB (PostgreSQL 17)** | `5433` | `localhost:5433` (`order_db`) | `order_user` / `order_pass_2026` (Đã gắn vào `pgAdmin 4`) |
-| **Grafana Dashboard & Log** | `3000` | `http://localhost:3000` | `admin` / `ictu_inventory_2026` (Dashboard: `/d/sprint1-container-overview`) |
+| **Grafana Dashboard & Log** | `3000` | `http://localhost:3000` | `admin` / `ictu_inventory_2026` (`Container Overview` & `Inventory Service`) |
 | **Prometheus Targets** | `9091` | `http://localhost:9091/targets` | Kiểm tra các scrape jobs `UP` |
 | **cAdvisor** | `8082` | `http://localhost:8082` | Theo dõi CPU/RAM/Network/Disk container |
 | **Loki** | `3100` | `http://localhost:3100` | Lưu trữ JSON log 7 ngày |
@@ -101,10 +102,12 @@ dotnet test InventorySystem.slnx
   - Đã tạo nhóm **`De Tai 13 - Quan Ly Ton Kho`** trong `pgAdmin 4` (`Inventory DB 5434`, `Order DB 5433`).
   - Thao tác trên `inventory_db`: Tạo SP demo `id = 16` (`SKU-DEMO-016`, tồn kho sau điều chỉnh = `22`, `version = 3`); sửa trực tiếp bảng `products` dòng `id = 1` (`SKU-LAP-001`) cột `description` thành `'Core i5-1335U, 16GB RAM, 512GB SSD [Kiem ke pgAdmin S1]'` và đối chiếu khớp qua `GET /products/1`.
 
-### Sprint 2 — Inventory Service độc lập & Giao tiếp gRPC *(Đang thực hiện: Hoàn thành nửa đầu 2.1 → 2.8)*
-- **Chi tiết báo cáo:** Xem tại `docs/03-sprint-reports/sprint-2-report.md`.
-- **Đã hoàn thành (2.1 – 2.8):** Hợp đồng `proto/inventory.proto`, bảng mã lỗi gRPC, sinh stub C# & `buf lint`, mở gRPC Server cổng `9090` (`grpc.health.v1` + Reflection), cài đặt & kiểm thử `CheckStock`, `ReserveStock` (khóa dòng chống deadlock + Idempotent), `ReleaseStock` và `CommitStock` (**13/13 PASS**).
-- **Còn lại nửa sau (2.9 – 2.15):** Test biên 2.9, Concurrency 50–100 luồng (2.10), gRPC Interceptor (2.11), Prometheus gRPC metrics (2.12), Dashboard Grafana `"Inventory Service"` (2.13), `grpcurl` examples & Demo chốt Sprint 2 (2.14 – 2.15).
+### Sprint 2 — Inventory Service độc lập & Giao tiếp gRPC *(HOÀN THÀNH 15/15)*
+- **Chi tiết báo cáo kiểm thử & demo:** Xem tại `docs/03-sprint-reports/sprint-2-report.md` và bộ lệnh mẫu tại `docs/02-api-and-postman/grpc-examples.md`.
+- **Kết quả chính:**
+  - **2.1 – 2.4 (Hợp đồng & gRPC Server 9090):** Khai báo `proto/inventory.proto` (`CheckStock`, `ReserveStock`, `ReleaseStock`, `CommitStock`), vượt qua `buf lint` (`0 issues`), mở cổng `9090` HTTP/2 song song REST `8081` kèm `grpc.health.v1` & Reflection.
+  - **2.5 – 2.10 (Giữ/Giải phóng hàng, Idempotent & Chống bán lố):** Khóa dòng `SELECT ... FOR UPDATE` theo `product_id` tăng dần chống deadlock; transaction tất cả hoặc không gì cả; gọi lặp `ReserveStock` cùng `order_id` không trừ kho lần hai. Vượt qua bài **kiểm thử đồng thời 80 luồng** tranh giữ hàng trên tồn kho = `10` (đúng `10` thành công, `70` `FailedPrecondition`, `available = 0, reserved = 10`, không bán lố). Tổng cộng **`16/16 PASS`** (`0 Warning, 0 Error`).
+  - **2.11 – 2.15 (Quan sát gRPC & Demo):** `GrpcObservabilityInterceptor` gắn `x-trace-id` & ghi JSON log theo `order_id`; xuất đủ 4 metric gRPC lên Prometheus; tự động nạp Dashboard Grafana **`"Inventory Service"`** (`/d/sprint2-inventory-service`); hoàn thành Demo `grpcurl` và đối chiếu bảng `stock_reservations` trên `pgAdmin 4` (`ORD-DEMO-S2` chuyển `RESERVED -> RELEASED`, không sửa tay dữ liệu).
 
 ### Sprint 3 — Order Service & Tích hợp gRPC *(Chờ triển khai)*
 - Báo cáo chi tiết sẽ cập nhật tại `docs/03-sprint-reports/sprint-3-report.md`.
