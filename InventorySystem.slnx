@@ -3,4 +3,8 @@
     <Project Path="inventory-service/Inventory.Api/Inventory.Api.csproj" />
     <Project Path="inventory-service/Inventory.Tests/Inventory.Tests.csproj" />
   </Folder>
+  <Folder Name="/order-service/">
+    <Project Path="order-service/Order.Api/Order.Api.csproj" />
+    <Project Path="order-service/Order.Tests/Order.Tests.csproj" />
+  </Folder>
 </Solution>
