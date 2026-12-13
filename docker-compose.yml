@@ -58,7 +58,7 @@ services:
       Kestrel__RestPort: "8081"
       Kestrel__GrpcPort: "9090"
       Grpc__EnableReflection: "true"
-      ConnectionStrings__InventoryDb: Host=inventory-db;Port=5432;Database=${INVENTORY_DB_NAME:-inventory_db};Username=${INVENTORY_DB_USER:-inventory_user};Password=${INVENTORY_DB_PASSWORD:-inventory_pass_2026}
+      ConnectionStrings__InventoryDb: Host=inventory-db;Port=5432;Database=${INVENTORY_DB_NAME:-inventory_db};Username=${INVENTORY_DB_USER:-inventory_user};Password=${INVENTORY_DB_PASSWORD:-inventory_pass_2026};Maximum Pool Size=60
       Service__Name: inventory-service
     ports:
       - "${INVENTORY_REST_PORT:-8081}:8081"

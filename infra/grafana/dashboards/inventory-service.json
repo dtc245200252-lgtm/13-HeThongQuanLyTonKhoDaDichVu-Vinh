@@ -1,0 +1,133 @@
+{
+  "annotations": { "list": [] },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "id": 1,
+      "title": "gRPC Request Rate by Method (req/s)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 0 },
+      "fieldConfig": { "defaults": { "unit": "reqps" }, "overrides": [] },
+      "targets": [
+        {
+          "expr": "sum by (method) (rate(grpc_server_handled_total{job=\"inventory-service\"}[1m]))",
+          "legendFormat": "{{method}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "gRPC Error Rate by Method & Status (%)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 0 },
+      "fieldConfig": { "defaults": { "unit": "percent" }, "overrides": [] },
+      "targets": [
+        {
+          "expr": "(sum by (method, code) (rate(grpc_server_handled_total{job=\"inventory-service\",code!=\"OK\"}[1m])) / ignoring(code) group_left clamp_min(sum by (method) (rate(grpc_server_handled_total{job=\"inventory-service\"}[1m])), 1e-9)) * 100",
+          "legendFormat": "{{method}} [{{code}}]",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "gRPC p95 Latency by Method (s)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 0 },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum by (le, method) (rate(grpc_server_handling_seconds_bucket{job=\"inventory-service\"}[5m])))",
+          "legendFormat": "p95 {{method}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Stock Reserve Failures (Insufficient Stock) & Outcomes",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 8 },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "targets": [
+        {
+          "expr": "sum by (result) (increase(stock_reserve_total{job=\"inventory-service\"}[5m]))",
+          "legendFormat": "{{result}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Active Stock Reservations (RESERVED)",
+      "type": "stat",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 4, "x": 8, "y": 8 },
+      "fieldConfig": { "defaults": { "unit": "none" }, "overrides": [] },
+      "targets": [
+        {
+          "expr": "stock_active_reservations{job=\"inventory-service\"}",
+          "legendFormat": "Active RESERVED",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": ".NET Managed Heap & Process Working Set (MB)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "fieldConfig": { "defaults": { "unit": "decmbytes" }, "overrides": [] },
+      "targets": [
+        {
+          "expr": "dotnet_total_memory_bytes{job=\"inventory-service\"} / 1024 / 1024",
+          "legendFormat": ".NET Managed Heap",
+          "refId": "A"
+        },
+        {
+          "expr": "process_working_set_bytes{job=\"inventory-service\"} / 1024 / 1024",
+          "legendFormat": "Process Working Set",
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Inventory Service Error & Warning Logs (Loki)",
+      "type": "logs",
+      "datasource": { "type": "loki", "uid": "loki" },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 16 },
+      "options": {
+        "showTime": true,
+        "showLabels": true,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending"
+      },
+      "targets": [
+        {
+          "expr": "{service=\"inventory-service\", level=~\"WARN|ERROR\"}",
+          "refId": "A"
+        }
+      ]
+    }
+  ],
+  "refresh": "10s",
+  "schemaVersion": 39,
+  "tags": ["sprint2", "grpc", "inventory"],
+  "templating": { "list": [] },
+  "time": { "from": "now-15m", "to": "now" },
+  "title": "Inventory Service",
+  "uid": "sprint2-inventory-service",
+  "version": 1
+}
+

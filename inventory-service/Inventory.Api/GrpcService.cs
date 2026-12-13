@@ -1,9 +1,139 @@
+using System.Diagnostics;
 using System.Text.Json;
 using Grpc.Core;
+using Grpc.Core.Interceptors;
 using Inventory.Grpc.V1;
 using Microsoft.EntityFrameworkCore;
+using Prometheus;
 
 namespace Inventory.Api;
+
+// 2.12: Định nghĩa đầy đủ bộ Prometheus Metrics cho gRPC & Nghiệp vụ Tồn kho
+public static class InventoryMetrics
+{
+    public static readonly Counter GrpcHandledTotal = Metrics.CreateCounter(
+        "grpc_server_handled_total",
+        "Tong so loi goi gRPC da xu ly theo method va trang thai.",
+        new CounterConfiguration { LabelNames = ["method", "code"] });
+
+    public static readonly Histogram GrpcHandlingSeconds = Metrics.CreateHistogram(
+        "grpc_server_handling_seconds",
+        "Thoi gian xu ly gRPC server tinh bang giay.",
+        new HistogramConfiguration
+        {
+            LabelNames = ["method"],
+            Buckets = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5]
+        });
+
+    public static readonly Counter StockReserveTotal = Metrics.CreateCounter(
+        "stock_reserve_total",
+        "Tong so lan goi ReserveStock phan loai theo ket qua.",
+        new CounterConfiguration { LabelNames = ["result"] });
+
+    public static readonly Gauge ActiveReservationsGauge = Metrics.CreateGauge(
+        "stock_active_reservations",
+        "So luong ban ghi stock_reservations dang o trang thai RESERVED.");
+}
+
+// 2.11: gRPC Server Interceptor gắn trace_id, ghi JSON log và bắt lỗi ngoài dự kiến
+public sealed class GrpcObservabilityInterceptor(IConfiguration config) : Interceptor
+{
+    private readonly string _serviceName = config["Service:Name"] ?? "inventory-service";
+
+    public override async Task<TResponse> UnaryServerHandler<TRequest, TResponse>(
+        TRequest request,
+        ServerCallContext context,
+        UnaryServerMethod<TRequest, TResponse> continuation)
+    {
+        var traceId = context.RequestHeaders.GetValue("x-trace-id")
+            ?? context.RequestHeaders.GetValue("trace-id")
+            ?? Activity.Current?.TraceId.ToString()[..16]
+            ?? Guid.NewGuid().ToString("N")[..16];
+
+        var orderId = ExtractOrderId(request) ?? context.RequestHeaders.GetValue("x-order-id") ?? string.Empty;
+        TraceContext.TraceId = traceId;
+        TraceContext.OrderId = orderId;
+        context.ResponseTrailers.Add("x-trace-id", traceId);
+
+        var shortMethod = context.Method.Split('/').LastOrDefault() ?? context.Method;
+        var sw = Stopwatch.StartNew();
+
+        try
+        {
+            var response = await continuation(request, context);
+            sw.Stop();
+            RecordAndLog(context.Method, shortMethod, "OK", sw.Elapsed, traceId, orderId, null);
+            return response;
+        }
+        catch (RpcException rpcEx)
+        {
+            sw.Stop();
+            var code = rpcEx.StatusCode.ToString();
+            RecordAndLog(context.Method, shortMethod, code, sw.Elapsed, traceId, orderId, rpcEx.Status.Detail);
+            throw;
+        }
+        catch (OperationCanceledException) when (context.CancellationToken.IsCancellationRequested)
+        {
+            sw.Stop();
+            RecordAndLog(context.Method, shortMethod, StatusCode.Cancelled.ToString(), sw.Elapsed, traceId, orderId, "Request cancelled or deadline exceeded.");
+            throw new RpcException(new Status(StatusCode.Cancelled, "Yeu cau gRPC da bi huy hoac het thoi gian cho."));
+        }
+        catch (Exception ex)
+        {
+            sw.Stop();
+            RecordAndLog(context.Method, shortMethod, StatusCode.Internal.ToString(), sw.Elapsed, traceId, orderId, $"{ex.GetType().Name}: {ex.Message}", forceError: true);
+            throw new RpcException(new Status(StatusCode.Internal, "Loi he thong gRPC noi bo."));
+        }
+    }
+
+    private static string? ExtractOrderId<TRequest>(TRequest request) => request switch
+    {
+        CheckStockRequest r => r.OrderId,
+        ReserveStockRequest r => r.OrderId,
+        ReleaseStockRequest r => r.OrderId,
+        CommitStockRequest r => r.OrderId,
+        _ => null
+    };
+
+    private void RecordAndLog(
+        string fullMethod,
+        string shortMethod,
+        string code,
+        TimeSpan elapsed,
+        string traceId,
+        string orderId,
+        string? errorDetail,
+        bool forceError = false)
+    {
+        InventoryMetrics.GrpcHandledTotal.WithLabels(shortMethod, code).Inc();
+        InventoryMetrics.GrpcHandlingSeconds.WithLabels(shortMethod).Observe(elapsed.TotalSeconds);
+
+        if (errorDetail is null && fullMethod.Contains("grpc.health.v1.Health", StringComparison.Ordinal))
+            return;
+
+        var durationMs = (long)elapsed.TotalMilliseconds;
+        var level = forceError || code is "Internal" or "Unavailable"
+            ? "ERROR"
+            : code == "OK" ? "INFO" : "WARN";
+
+        var entry = new Dictionary<string, object?>
+        {
+            ["timestamp"] = DateTimeOffset.UtcNow.ToString("O"),
+            ["level"] = level,
+            ["service"] = _serviceName,
+            ["trace_id"] = traceId,
+            ["order_id"] = orderId,
+            ["grpc_method"] = fullMethod,
+            ["grpc_code"] = code,
+            ["duration_ms"] = durationMs,
+            ["message"] = errorDetail is null
+                ? $"gRPC {shortMethod} -> {code} ({durationMs}ms)"
+                : $"gRPC {shortMethod} -> {code}: {errorDetail}"
+        };
+
+        Console.WriteLine(JsonSerializer.Serialize(entry));
+    }
+}
 
 public sealed class InventoryGrpcService(InventoryDbContext db, ILogger<InventoryGrpcService> logger)
     : Inventory.Grpc.V1.InventoryService.InventoryServiceBase
@@ -13,8 +143,10 @@ public sealed class InventoryGrpcService(InventoryDbContext db, ILogger<Inventor
     public override async Task<CheckStockResponse> CheckStock(CheckStockRequest request, ServerCallContext context)
     {
         var ct = context.CancellationToken;
-        TraceContext.OrderId = request.OrderId;
         ValidateItems(request.Items);
+
+        // Hỗ trợ kiểm thử timeout/deadline có kiểm soát khi truyền metadata x-simulate-delay-ms ở môi trường test/demo
+        await SimulateDelayIfRequestedAsync(context, ct);
 
         var ids = request.Items.Select(x => x.ProductId).OrderBy(id => id).ToArray();
         var inventories = await db.Inventories
@@ -56,17 +188,23 @@ public sealed class InventoryGrpcService(InventoryDbContext db, ILogger<Inventor
 
         response.Success = response.Shortages.Count == 0;
         response.Reason = response.Success ? "OK" : "INSUFFICIENT_STOCK";
-        logger.LogInformation("gRPC CheckStock orderId={OrderId} items={Count} success={Success}",
-            request.OrderId, request.Items.Count, response.Success);
         return response;
     }
 
     public override async Task<ReserveStockResponse> ReserveStock(ReserveStockRequest request, ServerCallContext context)
     {
         var ct = context.CancellationToken;
-        var orderId = ValidateOrderId(request.OrderId);
-        TraceContext.OrderId = orderId;
-        ValidateItems(request.Items);
+        string orderId;
+        try
+        {
+            orderId = ValidateOrderId(request.OrderId);
+            ValidateItems(request.Items);
+        }
+        catch
+        {
+            InventoryMetrics.StockReserveTotal.WithLabels("invalid").Inc();
+            throw;
+        }
 
         // Sắp xếp product_id tăng dần để tránh deadlock khi khóa nhiều dòng (Rủi ro Sprint 2)
         var sortedItems = request.Items.OrderBy(x => x.ProductId).ToList();
@@ -74,7 +212,10 @@ public sealed class InventoryGrpcService(InventoryDbContext db, ILogger<Inventor
 
         await using var tx = await db.Database.BeginTransactionAsync(ct);
 
-        // 2.7: Kiểm tra tính Idempotent theo order_id
+        // 2.6: Khóa dòng SELECT ... FOR UPDATE theo thứ tự product_id tăng dần TRƯỚC để serialize các request đồng thời
+        var lockedInventories = await LoadAndLockInventoriesAsync(sortedIds, ct);
+
+        // 2.7: Kiểm tra tính Idempotent theo order_id sau khi giữ khóa
         var existing = await db.StockReservations
             .Where(r => r.OrderId == orderId)
             .OrderBy(r => r.ProductId)
@@ -90,7 +231,8 @@ public sealed class InventoryGrpcService(InventoryDbContext db, ILogger<Inventor
             if (sameItems)
             {
                 await tx.CommitAsync(ct);
-                logger.LogInformation("gRPC ReserveStock idempotent hit orderId={OrderId}", orderId);
+                InventoryMetrics.StockReserveTotal.WithLabels("idempotent").Inc();
+                logger.LogInformation("ReserveStock idempotent orderId={OrderId}", orderId);
                 return new ReserveStockResponse
                 {
                     Success = true,
@@ -99,12 +241,11 @@ public sealed class InventoryGrpcService(InventoryDbContext db, ILogger<Inventor
                 };
             }
 
+            InventoryMetrics.StockReserveTotal.WithLabels("conflict").Inc();
             throw new RpcException(new Status(StatusCode.AlreadyExists,
                 $"Order '{orderId}' da co ban ghi reservation khong tuong thich (status={existing[0].Status})."));
         }
 
-        // 2.6: Khóa dòng SELECT ... FOR UPDATE theo thứ tự product_id tăng dần trên PostgreSQL
-        var lockedInventories = await LoadAndLockInventoriesAsync(sortedIds, ct);
         EnsureAllProductsExist(sortedIds, lockedInventories.Keys);
 
         var shortages = new List<StockShortage>();
@@ -126,11 +267,11 @@ public sealed class InventoryGrpcService(InventoryDbContext db, ILogger<Inventor
         if (shortages.Count > 0)
         {
             await tx.RollbackAsync(ct);
+            InventoryMetrics.StockReserveTotal.WithLabels("insufficient_stock").Inc();
             var metadata = new Metadata
             {
                 { "shortages-json", JsonSerializer.Serialize(shortages) }
             };
-            logger.LogWarning("gRPC ReserveStock insufficient stock orderId={OrderId} shortages={Count}", orderId, shortages.Count);
             throw new RpcException(new Status(StatusCode.FailedPrecondition,
                 $"Khong du hang ton kho cho don '{orderId}'."), metadata);
         }
@@ -157,7 +298,10 @@ public sealed class InventoryGrpcService(InventoryDbContext db, ILogger<Inventor
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
 
-        logger.LogInformation("gRPC ReserveStock RESERVED orderId={OrderId} items={Count}", orderId, sortedItems.Count);
+        InventoryMetrics.StockReserveTotal.WithLabels("reserved").Inc();
+        await RefreshActiveReservationsGaugeAsync(ct);
+        logger.LogInformation("ReserveStock RESERVED orderId={OrderId} items={Count}", orderId, sortedItems.Count);
+
         return new ReserveStockResponse
         {
             Success = true,
@@ -170,7 +314,6 @@ public sealed class InventoryGrpcService(InventoryDbContext db, ILogger<Inventor
     {
         var ct = context.CancellationToken;
         var orderId = ValidateOrderId(request.OrderId);
-        TraceContext.OrderId = orderId;
 
         await using var tx = await db.Database.BeginTransactionAsync(ct);
 
@@ -184,7 +327,6 @@ public sealed class InventoryGrpcService(InventoryDbContext db, ILogger<Inventor
         {
             await tx.CommitAsync(ct);
             var msg = reservations.Count > 0 ? "ALREADY_RELEASED" : "NO_RESERVATION_FOUND";
-            logger.LogInformation("gRPC ReleaseStock no-op orderId={OrderId} reason={Reason}", orderId, msg);
             return new ReleaseStockResponse
             {
                 Success = true,
@@ -212,8 +354,10 @@ public sealed class InventoryGrpcService(InventoryDbContext db, ILogger<Inventor
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
 
-        logger.LogInformation("gRPC ReleaseStock RELEASED orderId={OrderId} count={Count} reason={Reason}",
+        await RefreshActiveReservationsGaugeAsync(ct);
+        logger.LogInformation("ReleaseStock RELEASED orderId={OrderId} count={Count} reason={Reason}",
             orderId, active.Count, request.Reason);
+
         return new ReleaseStockResponse
         {
             Success = true,
@@ -226,7 +370,6 @@ public sealed class InventoryGrpcService(InventoryDbContext db, ILogger<Inventor
     {
         var ct = context.CancellationToken;
         var orderId = ValidateOrderId(request.OrderId);
-        TraceContext.OrderId = orderId;
 
         await using var tx = await db.Database.BeginTransactionAsync(ct);
 
@@ -261,13 +404,21 @@ public sealed class InventoryGrpcService(InventoryDbContext db, ILogger<Inventor
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
 
-        logger.LogInformation("gRPC CommitStock COMMITTED orderId={OrderId} count={Count}", orderId, active.Count);
+        await RefreshActiveReservationsGaugeAsync(ct);
+        logger.LogInformation("CommitStock COMMITTED orderId={OrderId} count={Count}", orderId, active.Count);
+
         return new CommitStockResponse
         {
             Success = true,
             CommittedItems = active.Count,
             Reason = "COMMITTED"
         };
+    }
+
+    private async Task RefreshActiveReservationsGaugeAsync(CancellationToken ct)
+    {
+        var count = await db.StockReservations.CountAsync(r => r.Status == "RESERVED", ct);
+        InventoryMetrics.ActiveReservationsGauge.Set(count);
     }
 
     private async Task<Dictionary<long, InventoryItem>> LoadAndLockInventoriesAsync(long[] sortedIds, CancellationToken ct)
@@ -283,6 +434,15 @@ public sealed class InventoryGrpcService(InventoryDbContext db, ILogger<Inventor
             .Where(i => sortedIds.Contains(i.ProductId))
             .OrderBy(i => i.ProductId)
             .ToDictionaryAsync(i => i.ProductId, ct);
+    }
+
+    private static async Task SimulateDelayIfRequestedAsync(ServerCallContext context, CancellationToken ct)
+    {
+        var delayRaw = context.RequestHeaders.GetValue("x-simulate-delay-ms");
+        if (int.TryParse(delayRaw, out var ms) && ms is > 0 and <= 5000)
+        {
+            await Task.Delay(ms, ct);
+        }
     }
 
     private static string ValidateOrderId(string? rawOrderId)

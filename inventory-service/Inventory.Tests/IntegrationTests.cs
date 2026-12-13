@@ -28,10 +28,11 @@ public sealed class IntegrationTests : IAsyncLifetime
     {
         await _postgres.StartAsync();
 
+        var connStr = $"{_postgres.GetConnectionString()};Maximum Pool Size=50";
         _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseSetting("Kestrel:EnableDualPorts", "false");
-            builder.UseSetting("ConnectionStrings:InventoryDb", _postgres.GetConnectionString());
+            builder.UseSetting("ConnectionStrings:InventoryDb", connStr);
             builder.UseSetting("Database:AutoMigrate", "true");
         });
 
@@ -132,11 +133,9 @@ public sealed class IntegrationTests : IAsyncLifetime
     [Fact]
     public async Task GrpcHealth_AndCheckStock_ReadOnlyWithoutMutatingDb()
     {
-        // 2.4: Health check chuẩn grpc.health.v1
         var health = await _healthClient.CheckAsync(new HealthCheckRequest());
         Assert.Equal(HealthCheckResponse.Types.ServingStatus.Serving, health.Status);
 
-        // 2.5: CheckStock đủ hàng và thiếu hàng (không sửa DB)
         var before = await _client.GetFromJsonAsync<InventoryResponse>("/inventory/2");
         Assert.NotNull(before);
 
@@ -166,7 +165,6 @@ public sealed class IntegrationTests : IAsyncLifetime
     [Fact]
     public async Task GrpcReserve_Idempotency_AllOrNothing_AndReleaseIdempotency_Work()
     {
-        // Seed: product 2 has available=10, product 3 has available=8
         var reserveReq = new ReserveStockRequest
         {
             OrderId = "ORD-S2-001",
@@ -177,7 +175,6 @@ public sealed class IntegrationTests : IAsyncLifetime
             }
         };
 
-        // 2.6: Reserve lần đầu trừ available, tăng reserved
         var res1 = await _grpcClient.ReserveStockAsync(reserveReq);
         Assert.True(res1.Success);
         Assert.False(res1.IsIdempotent);
@@ -186,7 +183,6 @@ public sealed class IntegrationTests : IAsyncLifetime
         Assert.Equal(6, inv2AfterReserve!.AvailableQty);
         Assert.Equal(4, inv2AfterReserve.ReservedQty);
 
-        // 2.7: Gọi lặp cùng order_id -> Idempotent (không trừ lần 2)
         var res2 = await _grpcClient.ReserveStockAsync(reserveReq);
         Assert.True(res2.Success);
         Assert.True(res2.IsIdempotent);
@@ -195,7 +191,6 @@ public sealed class IntegrationTests : IAsyncLifetime
         Assert.Equal(6, inv2AfterRepeat!.AvailableQty);
         Assert.Equal(4, inv2AfterRepeat.ReservedQty);
 
-        // 2.6: Tất cả hoặc không gì cả — SP 2 đủ (cần 2 <= 6), nhưng SP 3 thiếu (cần 50 > 5) -> rollback cả hai
         var failedPrecond = await Assert.ThrowsAsync<RpcException>(async () =>
             await _grpcClient.ReserveStockAsync(new ReserveStockRequest
             {
@@ -211,7 +206,6 @@ public sealed class IntegrationTests : IAsyncLifetime
         var inv2AfterRollback = await _client.GetFromJsonAsync<InventoryResponse>("/inventory/2");
         Assert.Equal(6, inv2AfterRollback!.AvailableQty);
 
-        // 2.8: ReleaseStock hoàn trả kho & gọi lặp lần 2 không gây lỗi
         var rel1 = await _grpcClient.ReleaseStockAsync(new ReleaseStockRequest
         {
             OrderId = "ORD-S2-001",
@@ -231,5 +225,162 @@ public sealed class IntegrationTests : IAsyncLifetime
         });
         Assert.True(rel2.Success);
         Assert.Equal(0, rel2.ReleasedItems);
+    }
+
+    [Fact]
+    public async Task GrpcEdgeCases_RejectInvalidQuantitiesDuplicatesEmptyListAndMissingProduct_Task2_9()
+    {
+        // 1. Danh sách items rỗng -> InvalidArgument
+        var emptyItemsEx = await Assert.ThrowsAsync<RpcException>(async () =>
+            await _grpcClient.ReserveStockAsync(new ReserveStockRequest { OrderId = "ORD-E1" }));
+        Assert.Equal(StatusCode.InvalidArgument, emptyItemsEx.StatusCode);
+
+        // 2. order_id rỗng -> InvalidArgument
+        var emptyOrderEx = await Assert.ThrowsAsync<RpcException>(async () =>
+            await _grpcClient.ReserveStockAsync(new ReserveStockRequest
+            {
+                OrderId = "   ",
+                Items = { new StockItem { ProductId = 1, Quantity = 1 } }
+            }));
+        Assert.Equal(StatusCode.InvalidArgument, emptyOrderEx.StatusCode);
+
+        // 3. Số lượng <= 0 (0 và âm) -> InvalidArgument
+        foreach (var badQty in new[] { 0, -5 })
+        {
+            var qtyEx = await Assert.ThrowsAsync<RpcException>(async () =>
+                await _grpcClient.ReserveStockAsync(new ReserveStockRequest
+                {
+                    OrderId = $"ORD-BADQTY-{badQty}",
+                    Items = { new StockItem { ProductId = 1, Quantity = badQty } }
+                }));
+            Assert.Equal(StatusCode.InvalidArgument, qtyEx.StatusCode);
+        }
+
+        // 4. Số lượng vượt trần tối đa (> 10000) -> InvalidArgument
+        var maxEx = await Assert.ThrowsAsync<RpcException>(async () =>
+            await _grpcClient.CheckStockAsync(new CheckStockRequest
+            {
+                OrderId = "ORD-MAX",
+                Items = { new StockItem { ProductId = 1, Quantity = 10_001 } }
+            }));
+        Assert.Equal(StatusCode.InvalidArgument, maxEx.StatusCode);
+
+        // 5. Trùng product_id trong cùng 1 yêu cầu -> InvalidArgument
+        var dupEx = await Assert.ThrowsAsync<RpcException>(async () =>
+            await _grpcClient.ReserveStockAsync(new ReserveStockRequest
+            {
+                OrderId = "ORD-DUP-ITEM",
+                Items =
+                {
+                    new StockItem { ProductId = 1, Quantity = 1 },
+                    new StockItem { ProductId = 1, Quantity = 2 }
+                }
+            }));
+        Assert.Equal(StatusCode.InvalidArgument, dupEx.StatusCode);
+
+        // 6. Sản phẩm không tồn tại -> NotFound
+        var notFoundEx = await Assert.ThrowsAsync<RpcException>(async () =>
+            await _grpcClient.ReserveStockAsync(new ReserveStockRequest
+            {
+                OrderId = "ORD-NOTFOUND",
+                Items = { new StockItem { ProductId = 99_999, Quantity = 1 } }
+            }));
+        Assert.Equal(StatusCode.NotFound, notFoundEx.StatusCode);
+    }
+
+    [Fact]
+    public async Task GrpcConcurrency_80ThreadsCompetingForStock10_Exactly10SucceedWithoutOverselling_Task2_10()
+    {
+        // Tạo sản phẩm riêng có tồn kho đúng = 10
+        var createResp = await _client.PostAsJsonAsync("/products",
+            new CreateProductRequest("SKU-CONC-10", "San pham test dong thoi 80 luong", 500000m, "Concurrency test"));
+        createResp.EnsureSuccessStatusCode();
+        var product = (await createResp.Content.ReadFromJsonAsync<ProductResponse>())!;
+
+        var setResp = await _client.PutAsJsonAsync($"/inventory/{product.Id}", new SetInventoryRequest(10, Version: 1));
+        setResp.EnsureSuccessStatusCode();
+
+        // Chạy đồng thời 80 luồng cùng giữ 1 sản phẩm
+        const int threadCount = 80;
+        using var startGate = new ManualResetEventSlim(false);
+        var tasks = Enumerable.Range(1, threadCount).Select(i => Task.Run(async () =>
+        {
+            startGate.Wait();
+            try
+            {
+                var res = await _grpcClient.ReserveStockAsync(new ReserveStockRequest
+                {
+                    OrderId = $"ORD-CONC-{i:D3}",
+                    Items = { new StockItem { ProductId = product.Id, Quantity = 1 } }
+                });
+                return res.Success ? StatusCode.OK : StatusCode.Unknown;
+            }
+            catch (RpcException ex)
+            {
+                return ex.StatusCode;
+            }
+        })).ToArray();
+
+        startGate.Set();
+        var results = await Task.WhenAll(tasks);
+
+        var okCount = results.Count(code => code == StatusCode.OK);
+        var insufficientCount = results.Count(code => code == StatusCode.FailedPrecondition);
+
+        Assert.Equal(10, okCount);
+        Assert.Equal(threadCount - 10, insufficientCount);
+
+        var finalInv = await _client.GetFromJsonAsync<InventoryResponse>($"/inventory/{product.Id}");
+        Assert.NotNull(finalInv);
+        Assert.Equal(0, finalInv.AvailableQty);
+        Assert.Equal(10, finalInv.ReservedQty);
+        Assert.Equal(10, finalInv.TotalQty);
+    }
+
+    [Fact]
+    public async Task GrpcInterceptor_PropagatesTraceId_ExposesMetrics_AndHandlesDeadlineAndCancel_Task2_11_2_12_2_14()
+    {
+        // 2.11: Kiểm chứng Interceptor nhận và phản hồi x-trace-id qua trailer
+        var headers = new Metadata { { "x-trace-id", "trace-s2-interceptor-99" } };
+        using var call = _grpcClient.CheckStockAsync(new CheckStockRequest
+        {
+            OrderId = "ORD-TRACE-99",
+            Items = { new StockItem { ProductId = 1, Quantity = 1 } }
+        }, headers);
+
+        var reply = await call.ResponseAsync;
+        Assert.True(reply.Success);
+        Assert.Equal("trace-s2-interceptor-99", call.GetTrailers().GetValue("x-trace-id"));
+
+        // 2.14: Kiểm thử Deadline đã hết hạn & bị vượt giữa chừng (Bài thực hành 5.2 Bước 11)
+        var expiredEx = await Assert.ThrowsAsync<RpcException>(async () =>
+            await _grpcClient.CheckStockAsync(
+                new CheckStockRequest { OrderId = "ORD-DL-PAST", Items = { new StockItem { ProductId = 1, Quantity = 1 } } },
+                deadline: DateTime.UtcNow.AddMilliseconds(-50)));
+        Assert.Equal(StatusCode.DeadlineExceeded, expiredEx.StatusCode);
+
+        var slowHeaders = new Metadata { { "x-simulate-delay-ms", "400" } };
+        var timeoutEx = await Assert.ThrowsAsync<RpcException>(async () =>
+            await _grpcClient.CheckStockAsync(
+                new CheckStockRequest { OrderId = "ORD-DL-MID", Items = { new StockItem { ProductId = 1, Quantity = 1 } } },
+                headers: slowHeaders,
+                deadline: DateTime.UtcNow.AddMilliseconds(60)));
+        Assert.Contains(timeoutEx.StatusCode, new[] { StatusCode.DeadlineExceeded, StatusCode.Cancelled });
+
+        // 2.14: Kiểm thử chủ động hủy bằng CancellationToken (Bài thực hành 5.2 Bước 12)
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        var cancelEx = await Assert.ThrowsAsync<RpcException>(async () =>
+            await _grpcClient.CheckStockAsync(
+                new CheckStockRequest { OrderId = "ORD-CANCEL", Items = { new StockItem { ProductId = 1, Quantity = 1 } } },
+                cancellationToken: cts.Token));
+        Assert.Equal(StatusCode.Cancelled, cancelEx.StatusCode);
+
+        // 2.12: Kiểm chứng đủ 4 metric gRPC xuất hiện trên /metrics cho Prometheus
+        var metricsBody = await _client.GetStringAsync("/metrics");
+        Assert.Contains("grpc_server_handled_total", metricsBody);
+        Assert.Contains("grpc_server_handling_seconds", metricsBody);
+        Assert.Contains("stock_reserve_total", metricsBody);
+        Assert.Contains("stock_active_reservations", metricsBody);
     }
 }

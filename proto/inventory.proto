@@ -82,3 +82,4 @@ message CommitStockResponse {
   string reason = 2;
   int32 committed_items = 3;
 }
+
