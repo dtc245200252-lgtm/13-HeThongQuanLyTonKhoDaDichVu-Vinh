@@ -1,7 +1,7 @@
 # Báo cáo Sprint 3 — Order Service & Tích hợp với Inventory qua gRPC
 
 - **Trạng thái hiện tại**: **ĐÃ HOÀN THÀNH NỬA ĐẦU SPRINT 3 (8/16 đầu việc: 3.1 → 3.8)**
-- **Kết quả Build & Kiểm thử (`dotnet test InventorySystem.slnx`)**: **28/28 PASS** (`16` Inventory Tests + `12` Order Tests, `0 Warning`, `0 Error`)
+- **Kết quả Build & Kiểm thử (`dotnet test InventorySystem.slnx`)**: **30/30 PASS** (`17` Inventory Tests + `13` Order Tests, `0 Warning`, `0 Error`)
 
 ---
 

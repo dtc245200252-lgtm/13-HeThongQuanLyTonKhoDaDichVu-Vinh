@@ -415,6 +415,45 @@ public sealed class InventoryGrpcService(InventoryDbContext db, ILogger<Inventor
         };
     }
 
+    // Chỉ đọc: danh sách sản phẩm kèm tồn kho hiện tại, có phân trang, tìm theo tên/sku, lọc còn hàng
+    public override async Task<ListProductsResponse> ListProducts(ListProductsRequest request, ServerCallContext context)
+    {
+        var ct = context.CancellationToken;
+        var page = request.Page == 0 ? 1 : request.Page;
+        var pageSize = request.PageSize == 0 ? 20 : request.PageSize;
+        if (page < 1 || pageSize is < 1 or > 100)
+            throw new RpcException(new Status(StatusCode.InvalidArgument, "page phai >= 1 va page_size trong khoang 1..100."));
+
+        var query = db.Inventories.AsNoTracking().Include(i => i.Product).AsQueryable();
+        var keyword = request.Keyword.Trim().ToLowerInvariant();
+        if (keyword.Length > 0)
+            query = query.Where(i => i.Product!.Name.ToLower().Contains(keyword) || i.Product!.Sku.ToLower().Contains(keyword));
+        if (request.InStockOnly)
+            query = query.Where(i => i.AvailableQty > 0);
+
+        var total = await query.CountAsync(ct);
+        var rows = await query.OrderBy(i => i.ProductId).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
+
+        var response = new ListProductsResponse
+        {
+            Page = page,
+            PageSize = pageSize,
+            TotalItems = total,
+            TotalPages = total == 0 ? 0 : (int)Math.Ceiling(total / (double)pageSize)
+        };
+        response.Items.AddRange(rows.Select(i => new ProductStock
+        {
+            ProductId = i.ProductId,
+            Sku = i.Product?.Sku ?? string.Empty,
+            Name = i.Product?.Name ?? string.Empty,
+            Price = (double)(i.Product?.Price ?? 0m),
+            Description = i.Product?.Description ?? string.Empty,
+            AvailableQty = i.AvailableQty,
+            ReservedQty = i.ReservedQty
+        }));
+        return response;
+    }
+
     private async Task RefreshActiveReservationsGaugeAsync(CancellationToken ct)
     {
         var count = await db.StockReservations.CountAsync(r => r.Status == "RESERVED", ct);
