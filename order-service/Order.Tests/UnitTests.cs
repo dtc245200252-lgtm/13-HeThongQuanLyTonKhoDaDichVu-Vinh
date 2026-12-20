@@ -146,6 +146,9 @@ public sealed class UnitTests
 public sealed class MockInventoryGrpcState
 {
     public int RemainingUnavailableFailures { get; set; }
+    public int RemainingReserveUnavailableFailures { get; set; }
+    public int ReleaseCalls { get; set; }
+    public string? LastReleasedOrderId { get; set; }
     public int ArtificialDelayMs { get; set; }
     public int CheckAttempts { get; set; }
     public string? LastReceivedTraceId { get; set; }
@@ -211,6 +214,12 @@ public sealed class MockInventoryGrpcService(MockInventoryGrpcState state) : Inv
         state.LastReceivedTraceId = context.RequestHeaders.GetValue("x-trace-id");
         state.LastReservedOrderId = request.OrderId;
 
+        if (state.RemainingReserveUnavailableFailures > 0)
+        {
+            state.RemainingReserveUnavailableFailures--;
+            throw new RpcException(new Status(StatusCode.Unavailable, "Simulated Inventory outage at ReserveStock"));
+        }
+
         foreach (var item in request.Items)
         {
             var entry = state.Catalog[item.ProductId];
@@ -249,7 +258,11 @@ public sealed class MockInventoryGrpcService(MockInventoryGrpcState state) : Inv
         return Task.FromResult(resp);
     }
 
-    public override Task<ReleaseStockResponse> ReleaseStock(ReleaseStockRequest request, ServerCallContext context) =>
-        Task.FromResult(new ReleaseStockResponse { Success = true, ReleasedItems = 1, Reason = "RELEASED" });
+    public override Task<ReleaseStockResponse> ReleaseStock(ReleaseStockRequest request, ServerCallContext context)
+    {
+        state.ReleaseCalls++;
+        state.LastReleasedOrderId = request.OrderId;
+        return Task.FromResult(new ReleaseStockResponse { Success = true, ReleasedItems = 1, Reason = "RELEASED" });
+    }
 }
 

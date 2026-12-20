@@ -72,7 +72,7 @@ Hệ thống phân tán gồm **Order Service** và **Inventory Service** giao t
 | **Order Service (REST)** | `8080` | `http://localhost:8080/docs` | Giao diện Scalar đặt hàng `POST /orders`, `/health`, `/metrics` |
 | **Inventory DB (PostgreSQL 17)** | `5434` | `localhost:5434` (`inventory_db`) | `inventory_user` / `inventory_pass_2026` (Đã gắn vào `pgAdmin 4`) |
 | **Order DB (PostgreSQL 17)** | `5433` | `localhost:5433` (`order_db`) | `order_user` / `order_pass_2026` (Đã gắn vào `pgAdmin 4`) |
-| **Grafana Dashboard & Log** | `3000` | `http://localhost:3000` | `admin` / `ictu_inventory_2026` (`Container Overview` & `Inventory Service`) |
+| **Grafana Dashboard & Log** | `3000` | `http://localhost:3000` | `admin` / `ictu_inventory_2026` (`Container Overview`, `Inventory Service`, `Order Service`) |
 | **Prometheus Targets** | `9091` | `http://localhost:9091/targets` | Kiểm tra các scrape jobs `UP` |
 | **cAdvisor** | `8082` | `http://localhost:8082` | Theo dõi CPU/RAM/Network/Disk container |
 | **Loki** | `3100` | `http://localhost:3100` | Lưu trữ JSON log 7 ngày |
@@ -113,11 +113,13 @@ dotnet test InventorySystem.slnx
   - **2.5 – 2.10 (Giữ/Giải phóng hàng, Idempotent & Chống bán lố):** Khóa dòng `SELECT ... FOR UPDATE` theo `product_id` tăng dần chống deadlock; transaction tất cả hoặc không gì cả; gọi lặp `ReserveStock` cùng `order_id` không trừ kho lần hai. Vượt qua bài **kiểm thử đồng thời 80 luồng** tranh giữ hàng trên tồn kho = `10` (đúng `10` thành công, `70` `FailedPrecondition`, `available = 0, reserved = 10`, không bán lố). Tổng cộng **`16/16 PASS`** (`0 Warning, 0 Error`).
   - **2.11 – 2.15 (Quan sát gRPC & Demo):** `GrpcObservabilityInterceptor` gắn `x-trace-id` & ghi JSON log theo `order_id`; xuất đủ 4 metric gRPC lên Prometheus; tự động nạp Dashboard Grafana **`"Inventory Service"`** (`/d/sprint2-inventory-service`); hoàn thành Demo `grpcurl` và đối chiếu bảng `stock_reservations` trên `pgAdmin 4` (`ORD-DEMO-S2` chuyển `RESERVED -> RELEASED`, không sửa tay dữ liệu).
 
-### Sprint 3 — Order Service & Tích hợp gRPC *(Đang thực hiện: Hoàn thành nửa đầu 3.1 → 3.8)*
-- **Chi tiết báo cáo:** Xem tại `docs/03-sprint-reports/sprint-3-report.md` và ERD tại `docs/01-architecture/order-erd.md`.
-- **Đã hoàn thành (3.1 – 3.8):** Khởi tạo `order-service/` chuẩn VS Code (cổng `8080`, `Order DB` `5433` + Migration `V1`), cài đặt `OrderStateMachine` (chặn chuyển trạng thái sai bằng `409`), `GrpcInventoryClient` (connection reuse, deadline `2.5s`, retry `UNAVAILABLE`, truyền `x-trace-id`), và luồng `POST /orders` (gộp dòng trùng SP -> `CheckStock` chụp `unit_price` -> lưu transaction `PENDING` -> `ReserveStock` khóa `ORD-{id}` -> `CONFIRMED`). Toàn bộ solution đạt **`28/28 PASS`**.
-- **Đối chiếu đề (đã rà soát):** bổ sung `GET /products` trên Order API (gRPC `ListProducts`, trả kèm tồn kho) cho đúng 3 REST tối thiểu của đề; xem `docs/01-architecture/architecture.md`. Solution hiện **`30/30 PASS`**.
-- **Còn lại nửa sau (3.9 – 3.16):** Hoàn thiện test thiếu hàng `422` & bù trừ hạ tầng `503` (3.9 – 3.10), hủy đơn `POST /orders/{id}/cancel` (3.11), Prometheus metrics + scrape job `order-service` (3.12), truy vết Loki xuyên 2 service & Dashboard Grafana `"Order Service"` (3.13 – 3.14), Postman & Demo chốt Sprint 3 (3.15 – 3.16).
+### Sprint 3 — Order Service & Tích hợp gRPC *(HOÀN THÀNH 16/16)*
+- **Chi tiết báo cáo kiểm thử & demo:** Xem tại `docs/03-sprint-reports/sprint-3-report.md`, ERD tại `docs/01-architecture/order-erd.md`, Postman tại `docs/02-api-and-postman/sprint3-orders.postman_collection.json`.
+- **Kết quả chính:**
+  - **3.1 – 3.8 (Order Service & luồng `POST /orders`):** Dựng `order-service/` chuẩn VS Code (cổng `8080`, `Order DB` `5433` + Migration `V1`), `OrderStateMachine`, `GrpcInventoryClient` (connection reuse, deadline `2.5s`, retry `UNAVAILABLE`, truyền `x-trace-id`), luồng `POST /orders` (gộp SP trùng -> `CheckStock` -> lưu `PENDING` chụp `unit_price` -> `ReserveStock` khóa `ORD-{id}` -> `CONFIRMED`), và bổ sung `GET /products` qua gRPC `ListProducts` đúng đề bài.
+  - **3.9 – 3.11 (Từ chối `422`, Bù trừ `503` & Hủy đơn):** Trả `422 INSUFFICIENT_STOCK` kèm danh sách thiếu (không rò rỉ reservation); trả `503 INVENTORY_UNAVAILABLE` khi Inventory tắt/timeout (bù trừ `ReleaseStock` nếu lưu DB lỗi); `POST /orders/{id}/cancel` (`CONFIRMED -> CANCELLED`, hoàn kho, gọi lặp idempotent).
+  - **3.12 – 3.16 (Giám sát, Kiểm thử & Demo):** Prometheus **4/4 targets `UP`** (thêm scrape job `order-service`, `orders_created_total`, `order_create_duration_seconds`, `inventory_grpc_client_errors_total`, `orders_by_status`); Dashboard Grafana **`"Order Service"`** (`/d/sprint3-order-service`); **`33/33 PASS`** (`17` Inventory + `16` Order); hoàn thành Demo thực tế (đặt `201`, thiếu hàng `422`, hủy đơn hoàn kho, tắt Inventory thấy `503`).
+- **Thao tác pgAdmin 4:** Không chỉnh sửa tay dữ liệu nào trong Sprint 3 (dữ liệu sinh tự động qua luồng API/gRPC).
 
 ### Sprint 4 — Tra cứu, Giám sát hoàn chỉnh, Chịu tải & Hồ sơ Bảo vệ *(Chờ triển khai)*
 - Báo cáo chi tiết cập nhật tại `docs/03-sprint-reports/sprint-4-report.md`; Slide & Word ICTU tại `docs/04-defense-ictu/`.

@@ -78,6 +78,9 @@ public sealed record CreateOrderItemRequest(
     [property: JsonPropertyName("product_id")] long ProductId,
     [property: JsonPropertyName("quantity")] int Quantity);
 
+public sealed record CancelOrderRequest(
+    [property: JsonPropertyName("reason")] string? Reason = null);
+
 public sealed record OrderResponse(
     [property: JsonPropertyName("order_id")] long OrderId,
     [property: JsonPropertyName("reservation_key")] string ReservationKey,

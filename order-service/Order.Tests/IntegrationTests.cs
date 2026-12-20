@@ -120,6 +120,94 @@ public sealed class IntegrationTests : IAsyncLifetime
 
         var openApiResp = await _client.GetAsync("/openapi/v1.json");
         Assert.Equal(HttpStatusCode.OK, openApiResp.StatusCode);
+
+        // 3.12: Kiểm chứng các Prometheus metrics của Order Service
+        var metricsBody = await _client.GetStringAsync("/metrics");
+        Assert.Contains("orders_created_total", metricsBody);
+        Assert.Contains("order_create_duration_seconds", metricsBody);
+        Assert.Contains("orders_by_status", metricsBody);
+    }
+
+    [Fact]
+    public async Task CreateOrder_InsufficientStock_Returns422_SavesRejected_WithoutReservation_Task3_9()
+    {
+        var beforeReserved = _mockState.LastReservedOrderId;
+        var resp = await _client.PostAsJsonAsync("/orders", new CreateOrderRequest("CUST-SHORT-01",
+        [
+            new CreateOrderItemRequest(1, 999)
+        ]));
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, resp.StatusCode);
+        var err = await resp.Content.ReadFromJsonAsync<ErrorResponse>();
+        Assert.NotNull(err);
+        Assert.Equal(OrderErrorCodes.InsufficientStock, err.Code);
+        Assert.Equal(beforeReserved, _mockState.LastReservedOrderId);
+    }
+
+    [Fact]
+    public async Task CreateOrder_InventoryUnavailableAtReserve_Returns503_SavesRejected_Task3_10()
+    {
+        _mockState.RemainingReserveUnavailableFailures = 5;
+        try
+        {
+            var resp = await _client.PostAsJsonAsync("/orders", new CreateOrderRequest("CUST-OUTAGE-01",
+            [
+                new CreateOrderItemRequest(4, 1)
+            ]));
+
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, resp.StatusCode);
+            var err = await resp.Content.ReadFromJsonAsync<ErrorResponse>();
+            Assert.NotNull(err);
+            Assert.Equal(OrderErrorCodes.InventoryUnavailable, err.Code);
+
+            var metricsBody = await _client.GetStringAsync("/metrics");
+            Assert.Contains("inventory_grpc_client_errors_total", metricsBody);
+        }
+        finally
+        {
+            _mockState.RemainingReserveUnavailableFailures = 0;
+        }
+    }
+
+    [Fact]
+    public async Task CancelOrder_ReleasesStock_IsIdempotent_AndBlocksRejectedOrders_Task3_11()
+    {
+        var createResp = await _client.PostAsJsonAsync("/orders", new CreateOrderRequest("CUST-CANCEL-01",
+        [
+            new CreateOrderItemRequest(4, 1)
+        ]));
+        Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
+        var created = (await createResp.Content.ReadFromJsonAsync<OrderResponse>())!;
+        Assert.Equal("CONFIRMED", created.Status);
+
+        var releasesBefore = _mockState.ReleaseCalls;
+
+        // Lần 1: CONFIRMED -> CANCELLED, gọi ReleaseStock
+        var cancel1 = await _client.PostAsJsonAsync($"/orders/{created.OrderId}/cancel",
+            new CancelOrderRequest("Khach huy don test"));
+        Assert.Equal(HttpStatusCode.OK, cancel1.StatusCode);
+        var cancelled1 = (await cancel1.Content.ReadFromJsonAsync<OrderResponse>())!;
+        Assert.Equal("CANCELLED", cancelled1.Status);
+        Assert.Equal(releasesBefore + 1, _mockState.ReleaseCalls);
+        Assert.Equal(created.ReservationKey, _mockState.LastReleasedOrderId);
+
+        // Lần 2: Gọi lặp -> idempotent 200 OK, không gọi ReleaseStock thêm
+        var cancel2 = await _client.PostAsJsonAsync($"/orders/{created.OrderId}/cancel",
+            new CancelOrderRequest("Goi lap"));
+        Assert.Equal(HttpStatusCode.OK, cancel2.StatusCode);
+        Assert.Equal(releasesBefore + 1, _mockState.ReleaseCalls);
+
+        // Thử hủy một đơn REJECTED -> 409 Conflict
+        var shortResp = await _client.PostAsJsonAsync("/orders", new CreateOrderRequest("CUST-REJ",
+        [
+            new CreateOrderItemRequest(1, 500)
+        ]));
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, shortResp.StatusCode);
+
+        var errJson = await shortResp.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+        var rejOrderId = errJson.GetProperty("details").GetProperty("order_id").GetInt64();
+        var badCancel = await _client.PostAsJsonAsync($"/orders/{rejOrderId}/cancel", new CancelOrderRequest("Thu huy"));
+        Assert.Equal(HttpStatusCode.Conflict, badCancel.StatusCode);
     }
 }
 
