@@ -17,7 +17,8 @@ Hệ thống phân tán gồm **Order Service** và **Inventory Service** giao t
 | **Hợp đồng giao tiếp `.proto` giữa 2 dịch vụ** | `proto/` (`inventory.proto`) | Sprint 2, 3 |
 | **Code API & Nghiệp vụ Đơn hàng + gRPC Client** | `order-service/` (`Order.Api`, `Order.Tests`) | Sprint 3, 4 |
 | **Cấu hình Prometheus, Grafana Dashboard, Loki** | `infra/prometheus/`, `infra/grafana/`, `infra/loki/`, `infra/promtail/` | Sprint 1 → 4 |
-| **Sơ đồ thiết kế CSDL (ERD) & Luồng Sequence** | `docs/01-architecture/` (`inventory-erd.md`, ...) | Sprint 1, 3, 4 |
+| **Sơ đồ kiến trúc & Đối chiếu 8 chức năng của đề** | `docs/01-architecture/architecture.md` | Sprint 1 → 4 |
+| **Sơ đồ thiết kế CSDL (ERD) & Luồng Sequence** | `docs/01-architecture/` (`inventory-erd.md`, `order-erd.md`, ...) | Sprint 1, 3, 4 |
 | **Bảng mã lỗi chuẩn & Bộ test Postman / grpcurl** | `docs/02-api-and-postman/` (`error-codes.md`, `grpc-examples.md`, `*.postman_collection.json`) | Sprint 1 → 4 |
 | **Báo cáo Kiểm thử, Biên bản Demo & pgAdmin từng Sprint** | `docs/03-sprint-reports/` (`sprint-1-report.md` → `sprint-4-report.md`) | Sprint 1 → 4 |
 | **Hướng dẫn vận hành, Báo cáo Word ICTU & Slide bảo vệ** | `docs/04-defense-ictu/` (`deploy.md`, Word ICTU, Slide `.pptx`) | Sprint 4 (4.16 – 4.17) |
@@ -115,6 +116,7 @@ dotnet test InventorySystem.slnx
 ### Sprint 3 — Order Service & Tích hợp gRPC *(Đang thực hiện: Hoàn thành nửa đầu 3.1 → 3.8)*
 - **Chi tiết báo cáo:** Xem tại `docs/03-sprint-reports/sprint-3-report.md` và ERD tại `docs/01-architecture/order-erd.md`.
 - **Đã hoàn thành (3.1 – 3.8):** Khởi tạo `order-service/` chuẩn VS Code (cổng `8080`, `Order DB` `5433` + Migration `V1`), cài đặt `OrderStateMachine` (chặn chuyển trạng thái sai bằng `409`), `GrpcInventoryClient` (connection reuse, deadline `2.5s`, retry `UNAVAILABLE`, truyền `x-trace-id`), và luồng `POST /orders` (gộp dòng trùng SP -> `CheckStock` chụp `unit_price` -> lưu transaction `PENDING` -> `ReserveStock` khóa `ORD-{id}` -> `CONFIRMED`). Toàn bộ solution đạt **`28/28 PASS`**.
+- **Đối chiếu đề (đã rà soát):** bổ sung `GET /products` trên Order API (gRPC `ListProducts`, trả kèm tồn kho) cho đúng 3 REST tối thiểu của đề; xem `docs/01-architecture/architecture.md`. Solution hiện **`30/30 PASS`**.
 - **Còn lại nửa sau (3.9 – 3.16):** Hoàn thiện test thiếu hàng `422` & bù trừ hạ tầng `503` (3.9 – 3.10), hủy đơn `POST /orders/{id}/cancel` (3.11), Prometheus metrics + scrape job `order-service` (3.12), truy vết Loki xuyên 2 service & Dashboard Grafana `"Order Service"` (3.13 – 3.14), Postman & Demo chốt Sprint 3 (3.15 – 3.16).
 
 ### Sprint 4 — Tra cứu, Giám sát hoàn chỉnh, Chịu tải & Hồ sơ Bảo vệ *(Chờ triển khai)*

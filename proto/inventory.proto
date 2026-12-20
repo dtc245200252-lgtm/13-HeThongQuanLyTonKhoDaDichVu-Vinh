@@ -16,6 +16,9 @@ service InventoryService {
 
   // Tùy chọn 2.1: Chốt xuất kho chính thức từ RESERVED -> COMMITTED
   rpc CommitStock (CommitStockRequest) returns (CommitStockResponse);
+
+  // Tra cứu sản phẩm kèm tồn kho hiện tại (chỉ đọc) - phục vụ GET /products của Order API
+  rpc ListProducts (ListProductsRequest) returns (ListProductsResponse);
 }
 
 message StockItem {
@@ -83,3 +86,28 @@ message CommitStockResponse {
   int32 committed_items = 3;
 }
 
+
+message ProductStock {
+  int64 product_id = 1;
+  string sku = 2;
+  string name = 3;
+  double price = 4;
+  string description = 5;
+  int32 available_qty = 6;
+  int32 reserved_qty = 7;
+}
+
+message ListProductsRequest {
+  int32 page = 1;
+  int32 page_size = 2;
+  string keyword = 3;
+  bool in_stock_only = 4;
+}
+
+message ListProductsResponse {
+  repeated ProductStock items = 1;
+  int32 page = 2;
+  int32 page_size = 3;
+  int32 total_items = 4;
+  int32 total_pages = 5;
+}

@@ -107,3 +107,21 @@ public sealed record ErrorResponse(
     [property: JsonPropertyName("details")] object? Details,
     [property: JsonPropertyName("trace_id")] string TraceId);
 
+
+// --- DTO cho GET /products (dữ liệu lấy qua gRPC từ Inventory Service) ---
+
+public sealed record ProductStockResponse(
+    [property: JsonPropertyName("product_id")] long ProductId,
+    [property: JsonPropertyName("sku")] string Sku,
+    [property: JsonPropertyName("name")] string Name,
+    [property: JsonPropertyName("price")] decimal Price,
+    [property: JsonPropertyName("description")] string? Description,
+    [property: JsonPropertyName("available_qty")] int AvailableQty,
+    [property: JsonPropertyName("reserved_qty")] int ReservedQty);
+
+public sealed record ProductListResponse(
+    [property: JsonPropertyName("items")] IReadOnlyList<ProductStockResponse> Items,
+    [property: JsonPropertyName("page")] int Page,
+    [property: JsonPropertyName("page_size")] int PageSize,
+    [property: JsonPropertyName("total_items")] int TotalItems,
+    [property: JsonPropertyName("total_pages")] int TotalPages);

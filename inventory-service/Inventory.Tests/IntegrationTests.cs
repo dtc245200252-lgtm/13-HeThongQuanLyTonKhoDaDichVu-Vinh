@@ -228,6 +228,26 @@ public sealed class IntegrationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task GrpcListProducts_ReturnsStockWithPagingKeywordAndValidation_BriefFunction7()
+    {
+        var page1 = await _grpcClient.ListProductsAsync(new ListProductsRequest { Page = 1, PageSize = 10 });
+        Assert.Equal(15, page1.TotalItems);
+        Assert.Equal(10, page1.Items.Count);
+        Assert.Equal(2, page1.TotalPages);
+
+        var cam = (await _grpcClient.ListProductsAsync(
+            new ListProductsRequest { Page = 1, PageSize = 50, Keyword = "WEBCAM" })).Items.Single();
+        Assert.Equal("SKU-CAM-015", cam.Sku);
+        Assert.Equal(18, cam.AvailableQty);
+        Assert.Equal(2, cam.ReservedQty);
+        Assert.True(cam.Price > 0);
+
+        var bad = await Assert.ThrowsAsync<RpcException>(async () =>
+            await _grpcClient.ListProductsAsync(new ListProductsRequest { Page = 1, PageSize = 500 }));
+        Assert.Equal(StatusCode.InvalidArgument, bad.StatusCode);
+    }
+
+    [Fact]
     public async Task GrpcEdgeCases_RejectInvalidQuantitiesDuplicatesEmptyListAndMissingProduct_Task2_9()
     {
         // 1. Danh sách items rỗng -> InvalidArgument

@@ -58,6 +58,25 @@ public sealed class IntegrationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task GetProducts_ViaOrderApi_ReturnsStockFromInventoryGrpc_AndValidatesPaging_BriefApiGetProducts()
+    {
+        // Client chỉ nói chuyện với Order API: GET /products -> Order Service -> gRPC ListProducts -> Inventory
+        var all = await _client.GetFromJsonAsync<ProductListResponse>("/products?page=1&pageSize=10");
+        Assert.NotNull(all);
+        Assert.Equal(2, all.TotalItems);
+        var laptop = all.Items.Single(p => p.ProductId == 1);
+        Assert.Equal("SKU-LAP-001", laptop.Sku);
+        Assert.Equal(21_500_000m, laptop.Price);
+        Assert.Equal(15, laptop.AvailableQty);
+
+        var filtered = await _client.GetFromJsonAsync<ProductListResponse>("/products?keyword=mon");
+        Assert.Equal("SKU-MON-004", filtered!.Items.Single().Sku);
+
+        var bad = await _client.GetAsync("/products?page=1&pageSize=500");
+        Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
+    }
+
+    [Fact]
     public async Task CreateOrder_MergesDuplicates_CapturesUnitPrice_ReservesWithIdempotentKey_AndConfirms_Tasks3_4_To_3_8()
     {
         using var req = new HttpRequestMessage(HttpMethod.Post, "/orders")

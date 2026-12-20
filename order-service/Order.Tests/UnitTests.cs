@@ -222,6 +222,33 @@ public sealed class MockInventoryGrpcService(MockInventoryGrpcState state) : Inv
         return Task.FromResult(new ReserveStockResponse { Success = true, Reason = "RESERVED" });
     }
 
+    public override Task<ListProductsResponse> ListProducts(ListProductsRequest request, ServerCallContext context)
+    {
+        var rows = state.Catalog
+            .Where(kv => string.IsNullOrEmpty(request.Keyword)
+                         || kv.Value.Sku.Contains(request.Keyword, StringComparison.OrdinalIgnoreCase))
+            .Where(kv => !request.InStockOnly || kv.Value.Available > 0)
+            .OrderBy(kv => kv.Key)
+            .ToList();
+
+        var resp = new ListProductsResponse
+        {
+            Page = request.Page,
+            PageSize = request.PageSize,
+            TotalItems = rows.Count,
+            TotalPages = rows.Count == 0 ? 0 : 1
+        };
+        resp.Items.AddRange(rows.Select(kv => new ProductStock
+        {
+            ProductId = kv.Key,
+            Sku = kv.Value.Sku,
+            Name = kv.Value.Sku,
+            Price = (double)kv.Value.Price,
+            AvailableQty = kv.Value.Available
+        }));
+        return Task.FromResult(resp);
+    }
+
     public override Task<ReleaseStockResponse> ReleaseStock(ReleaseStockRequest request, ServerCallContext context) =>
         Task.FromResult(new ReleaseStockResponse { Success = true, ReleasedItems = 1, Reason = "RELEASED" });
 }

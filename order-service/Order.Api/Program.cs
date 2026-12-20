@@ -99,6 +99,11 @@ orders.MapPost("", async (CreateOrderRequest req, OrderService svc, Cancellation
 orders.MapGet("/{id:long}", async (long id, OrderService svc, CancellationToken ct) =>
     Results.Ok(await svc.GetByIdAsync(id, ct)));
 
+// Theo đề: GET /products - sản phẩm kèm tồn kho hiện tại, lấy qua gRPC từ Inventory Service
+app.MapGet("/products", async (OrderService svc, int page = 1, int pageSize = 20, string? keyword = null,
+        bool inStock = false, CancellationToken ct = default) =>
+    Results.Ok(await svc.ListProductsAsync(page, pageSize, keyword, inStock, ct))).WithTags("Products");
+
 app.Run();
 
 public partial class Program;

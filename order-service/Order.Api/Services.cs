@@ -157,6 +157,35 @@ public sealed class OrderService(
         return Map(order);
     }
 
+    // GET /products: Order API lấy danh sách sản phẩm + tồn kho qua gRPC (không đọc trực tiếp Inventory DB)
+    public async Task<ProductListResponse> ListProductsAsync(
+        int page, int pageSize, string? keyword, bool inStockOnly, CancellationToken ct = default)
+    {
+        if (page < 1 || pageSize is < 1 or > 100)
+            throw new AppException(400, OrderErrorCodes.ValidationError, "Tham so phan trang khong hop le.",
+                new { page = "page phai >= 1", page_size = "page_size phai trong khoang 1..100" });
+
+        try
+        {
+            var resp = await inventoryGateway.ListProductsAsync(page, pageSize, keyword, inStockOnly, ct);
+            var items = resp.Items.Select(p => new ProductStockResponse(
+                p.ProductId, p.Sku, p.Name, Math.Round((decimal)p.Price, 2),
+                string.IsNullOrEmpty(p.Description) ? null : p.Description,
+                p.AvailableQty, p.ReservedQty)).ToList();
+            return new ProductListResponse(items, resp.Page, resp.PageSize, resp.TotalItems, resp.TotalPages);
+        }
+        catch (RpcException ex) when (ex.StatusCode == StatusCode.InvalidArgument)
+        {
+            throw new AppException(400, OrderErrorCodes.ValidationError, ex.Status.Detail);
+        }
+        catch (RpcException ex) when (IsInfraError(ex.StatusCode))
+        {
+            throw new AppException(503, OrderErrorCodes.InventoryUnavailable,
+                "Dich vu ton kho tam thoi khong phan hoi.",
+                new { grpc_status = ex.StatusCode.ToString() });
+        }
+    }
+
     public async Task<OrderResponse> GetByIdAsync(long id, CancellationToken ct = default)
     {
         var order = await repo.GetByIdWithItemsAsync(id, ct)
