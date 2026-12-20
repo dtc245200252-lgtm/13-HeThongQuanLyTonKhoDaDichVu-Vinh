@@ -1,0 +1,151 @@
+{
+  "info": {
+    "name": "De Tai 13 - Sprint 3 - Order Service API",
+    "_postman_id": "13f6fa8d-0003-4000-8000-000000000003",
+    "description": "Bo kiem thu Postman tao don, tra cuu don, tra cuu san pham kem ton kho va huy don hang (Sprint 3).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8080"
+    },
+    {
+      "key": "traceId",
+      "value": "demo-sprint3-trace-001"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Health & Metrics",
+      "item": [
+        {
+          "name": "GET Health",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/health"
+          }
+        },
+        {
+          "name": "GET Prometheus Metrics",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/metrics"
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Products (via gRPC)",
+      "item": [
+        {
+          "name": "GET Products with Stock",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Trace-Id",
+                "value": "{{traceId}}"
+              }
+            ],
+            "url": "{{baseUrl}}/products?page=1&pageSize=10"
+          }
+        },
+        {
+          "name": "GET Products Filtered (inStock + keyword)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Trace-Id",
+                "value": "{{traceId}}"
+              }
+            ],
+            "url": "{{baseUrl}}/products?keyword=webcam&inStock=true"
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Orders Lifecycle",
+      "item": [
+        {
+          "name": "POST Create Order -> 201 CONFIRMED",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Trace-Id",
+                "value": "{{traceId}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customer_id\": \"CUST-ICTU-DEMO\",\n  \"items\": [\n    { \"product_id\": 1, \"quantity\": 1 },\n    { \"product_id\": 4, \"quantity\": 2 },\n    { \"product_id\": 1, \"quantity\": 1 }\n  ]\n}"
+            },
+            "url": "{{baseUrl}}/orders"
+          }
+        },
+        {
+          "name": "POST Create Order Insufficient Stock -> 422 REJECTED",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Trace-Id",
+                "value": "{{traceId}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customer_id\": \"CUST-SHORT\",\n  \"items\": [\n    { \"product_id\": 3, \"quantity\": 999 }\n  ]\n}"
+            },
+            "url": "{{baseUrl}}/orders"
+          }
+        },
+        {
+          "name": "GET Order By ID",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Trace-Id",
+                "value": "{{traceId}}"
+              }
+            ],
+            "url": "{{baseUrl}}/orders/1"
+          }
+        },
+        {
+          "name": "POST Cancel Order -> 200 CANCELLED",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Trace-Id",
+                "value": "{{traceId}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Khach doi y huy don\"\n}"
+            },
+            "url": "{{baseUrl}}/orders/1/cancel"
+          }
+        }
+      ]
+    }
+  ]
+}

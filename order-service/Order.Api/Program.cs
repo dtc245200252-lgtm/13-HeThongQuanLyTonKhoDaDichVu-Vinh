@@ -70,6 +70,10 @@ if (app.Configuration.GetValue("Database:AutoMigrate", true) && !string.IsNullOr
         migrationDir = Path.Combine(app.Environment.ContentRootPath, "Migrations");
 
     await SqlMigrator.RunAsync(connString, migrationDir, app.Logger);
+
+    using var scope = app.Services.CreateScope();
+    var repo = scope.ServiceProvider.GetRequiredService<OrderRepository>();
+    OrderMetrics.SetAllStatusCounts(await repo.GetStatusCountsAsync());
 }
 
 app.UseMiddleware<TraceAndErrorMiddleware>();
@@ -98,6 +102,10 @@ orders.MapPost("", async (CreateOrderRequest req, OrderService svc, Cancellation
 
 orders.MapGet("/{id:long}", async (long id, OrderService svc, CancellationToken ct) =>
     Results.Ok(await svc.GetByIdAsync(id, ct)));
+
+// 3.11: API hủy đơn hàng POST /orders/{id}/cancel (gọi lặp không lỗi)
+orders.MapPost("/{id:long}/cancel", async (long id, CancelOrderRequest? req, OrderService svc, CancellationToken ct) =>
+    Results.Ok(await svc.CancelOrderAsync(id, req?.Reason, ct)));
 
 // Theo đề: GET /products - sản phẩm kèm tồn kho hiện tại, lấy qua gRPC từ Inventory Service
 app.MapGet("/products", async (OrderService svc, int page = 1, int pageSize = 20, string? keyword = null,

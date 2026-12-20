@@ -1,8 +1,45 @@
+using System.Diagnostics;
 using System.Text.Json;
 using Grpc.Core;
 using Inventory.Grpc.V1;
+using Prometheus;
 
 namespace Order.Api;
+
+// 3.12: Bộ Prometheus Metrics cho Order Service
+public static class OrderMetrics
+{
+    public static readonly Counter OrdersCreatedTotal = Metrics.CreateCounter(
+        "orders_created_total",
+        "Tong so don hang duoc xu ly theo trang thai.",
+        new CounterConfiguration { LabelNames = ["status"] });
+
+    public static readonly Histogram OrderCreateDurationSeconds = Metrics.CreateHistogram(
+        "order_create_duration_seconds",
+        "Thoi gian xu ly tao don hang tinh bang giay.",
+        new HistogramConfiguration
+        {
+            Buckets = [0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0]
+        });
+
+    public static readonly Counter InventoryGrpcClientErrorsTotal = Metrics.CreateCounter(
+        "inventory_grpc_client_errors_total",
+        "Tong so loi khi Order Service goi Inventory qua gRPC.",
+        new CounterConfiguration { LabelNames = ["method", "code"] });
+
+    public static readonly Gauge OrdersByStatusGauge = Metrics.CreateGauge(
+        "orders_by_status",
+        "So luong don hang hien tai theo trang thai.",
+        new GaugeConfiguration { LabelNames = ["status"] });
+
+    public static void SetAllStatusCounts(IReadOnlyDictionary<string, int> counts)
+    {
+        foreach (var status in Enum.GetNames<OrderStatus>())
+        {
+            OrdersByStatusGauge.WithLabels(status).Set(counts.GetValueOrDefault(status, 0));
+        }
+    }
+}
 
 public sealed class OrderService(
     OrderRepository repo,
@@ -60,24 +97,30 @@ public sealed class OrderService(
         return (customerId, merged);
     }
 
-    // 3.6 -> 3.7 -> 3.8: Kiểm tra tồn kho -> Lưu PENDING chụp unit_price -> ReserveStock với khóa idempotent -> CONFIRMED
+    // 3.6 -> 3.10: Kiểm tra tồn kho -> Lưu PENDING chụp unit_price -> ReserveStock -> CONFIRMED / REJECTED + bù trừ
     public async Task<OrderResponse> CreateOrderAsync(CreateOrderRequest req, CancellationToken ct = default)
     {
+        var sw = Stopwatch.StartNew();
         var (customerId, mergedItems) = ValidateAndMergeInput(req);
-        logger.LogInformation("Received CreateOrder customerId={CustomerId} distinctItems={Count}", customerId, mergedItems.Count);
+        logger.LogInformation("Step 1/4: Received CreateOrder customerId={CustomerId} distinctItems={Count}",
+            customerId, mergedItems.Count);
 
         // 3.6: Gọi CheckStock trước để lấy báo giá chụp unit_price và kiểm tra danh sách hàng thiếu
         CheckStockResponse checkResp;
         try
         {
             checkResp = await inventoryGateway.CheckStockAsync($"PRECHK-{TraceContext.TraceId}", mergedItems, ct);
+            logger.LogInformation("Step 2/4: CheckStock completed success={Success} shortages={Count}",
+                checkResp.Success, checkResp.Shortages.Count);
         }
         catch (RpcException ex) when (ex.StatusCode == StatusCode.NotFound)
         {
+            OrderMetrics.InventoryGrpcClientErrorsTotal.WithLabels("CheckStock", ex.StatusCode.ToString()).Inc();
             throw new AppException(404, OrderErrorCodes.ProductNotFound, ex.Status.Detail);
         }
         catch (RpcException ex) when (IsInfraError(ex.StatusCode))
         {
+            OrderMetrics.InventoryGrpcClientErrorsTotal.WithLabels("CheckStock", ex.StatusCode.ToString()).Inc();
             throw new AppException(503, OrderErrorCodes.InventoryUnavailable,
                 "Dich vu ton kho tam thoi khong phan hoi khi kiem tra hang.",
                 new { grpc_status = ex.StatusCode.ToString() });
@@ -96,7 +139,7 @@ public sealed class OrderService(
         var reservationKey = $"ORD-{order.Id}";
         TraceContext.OrderId = reservationKey;
 
-        // Nếu CheckStock đã phát hiện thiếu hàng -> từ chối đơn ngay, không gọi ReserveStock
+        // 3.9: Nếu CheckStock đã phát hiện thiếu hàng -> từ chối đơn ngay, không gọi ReserveStock
         if (!checkResp.Success && checkResp.Shortages.Count > 0)
         {
             var shortages = checkResp.Shortages
@@ -105,7 +148,9 @@ public sealed class OrderService(
 
             OrderStateMachine.Transition(order, OrderStatus.REJECTED, $"INSUFFICIENT_STOCK: {JsonSerializer.Serialize(shortages)}");
             await repo.SaveTransitionAsync(order, ct);
-            logger.LogWarning("Order REJECTED at CheckStock orderId={OrderId} shortages={Count}", reservationKey, shortages.Count);
+            await RecordOrderOutcomeAsync(order.Status, sw.Elapsed, ct);
+            logger.LogWarning("Step 4/4: Order REJECTED at CheckStock orderId={OrderId} shortages={Count}",
+                reservationKey, shortages.Count);
 
             throw new AppException(422, OrderErrorCodes.InsufficientStock,
                 "Khong du hang ton kho de dat don.",
@@ -116,13 +161,16 @@ public sealed class OrderService(
         try
         {
             await inventoryGateway.ReserveStockAsync(reservationKey, mergedItems, ct);
+            logger.LogInformation("Step 3/4: ReserveStock succeeded orderId={OrderId}", reservationKey);
         }
         catch (RpcException ex) when (ex.StatusCode == StatusCode.FailedPrecondition)
         {
+            OrderMetrics.InventoryGrpcClientErrorsTotal.WithLabels("ReserveStock", ex.StatusCode.ToString()).Inc();
             var shortages = ParseShortagesFromTrailers(ex.Trailers);
             OrderStateMachine.Transition(order, OrderStatus.REJECTED, "INSUFFICIENT_STOCK");
             await repo.SaveTransitionAsync(order, ct);
-            logger.LogWarning("Order REJECTED at ReserveStock orderId={OrderId}", reservationKey);
+            await RecordOrderOutcomeAsync(order.Status, sw.Elapsed, ct);
+            logger.LogWarning("Step 4/4: Order REJECTED at ReserveStock orderId={OrderId}", reservationKey);
 
             throw new AppException(422, OrderErrorCodes.InsufficientStock,
                 "Khong du hang ton kho khi giu hang.",
@@ -130,9 +178,11 @@ public sealed class OrderService(
         }
         catch (RpcException ex) when (IsInfraError(ex.StatusCode))
         {
+            OrderMetrics.InventoryGrpcClientErrorsTotal.WithLabels("ReserveStock", ex.StatusCode.ToString()).Inc();
             OrderStateMachine.Transition(order, OrderStatus.REJECTED, OrderErrorCodes.InventoryUnavailable);
             await repo.SaveTransitionAsync(order, ct);
-            logger.LogError("Order REJECTED due to Inventory infra error orderId={OrderId} grpcCode={Code}",
+            await RecordOrderOutcomeAsync(order.Status, sw.Elapsed, ct);
+            logger.LogError("Step 4/4: Order REJECTED due to Inventory infra error orderId={OrderId} grpcCode={Code}",
                 reservationKey, ex.StatusCode);
 
             throw new AppException(503, OrderErrorCodes.InventoryUnavailable,
@@ -140,7 +190,7 @@ public sealed class OrderService(
                 new { order_id = order.Id, status = order.Status, reject_reason = order.RejectReason });
         }
 
-        // Reserve thành công -> chuyển PENDING -> CONFIRMED (nếu lưu DB lỗi thì gọi ReleaseStock bù trừ)
+        // 3.10: Reserve thành công -> chuyển PENDING -> CONFIRMED (nếu lưu DB lỗi thì gọi ReleaseStock bù trừ)
         try
         {
             OrderStateMachine.Transition(order, OrderStatus.CONFIRMED);
@@ -153,7 +203,55 @@ public sealed class OrderService(
             throw;
         }
 
-        logger.LogInformation("Order CONFIRMED orderId={OrderId} totalAmount={TotalAmount}", reservationKey, order.TotalAmount);
+        await RecordOrderOutcomeAsync(order.Status, sw.Elapsed, ct);
+        logger.LogInformation("Step 4/4: Order CONFIRMED orderId={OrderId} totalAmount={TotalAmount}",
+            reservationKey, order.TotalAmount);
+        return Map(order);
+    }
+
+    // 3.11: Hủy đơn hàng POST /orders/{id}/cancel (CONFIRMED -> CANCELLED, ReleaseStock, idempotent)
+    public async Task<OrderResponse> CancelOrderAsync(long id, string? reason, CancellationToken ct = default)
+    {
+        var order = await repo.GetByIdWithItemsAsync(id, ct)
+            ?? throw new AppException(404, OrderErrorCodes.OrderNotFound, $"Khong tim thay don hang id={id}.");
+
+        var reservationKey = $"ORD-{order.Id}";
+        TraceContext.OrderId = reservationKey;
+
+        var current = Enum.Parse<OrderStatus>(order.Status, ignoreCase: true);
+        if (current == OrderStatus.CANCELLED)
+        {
+            logger.LogInformation("CancelOrder idempotent no-op orderId={OrderId}", reservationKey);
+            return Map(order);
+        }
+
+        if (!OrderStateMachine.CanTransition(current, OrderStatus.CANCELLED))
+        {
+            throw new AppException(
+                409,
+                OrderErrorCodes.InvalidStateTransition,
+                $"Khong cho phep huy don hang o trang thai {current}.",
+                new { orderId = order.Id, currentStatus = current.ToString() });
+        }
+
+        var cancelReason = string.IsNullOrWhiteSpace(reason) ? "Customer cancelled order" : reason.Trim();
+        try
+        {
+            await inventoryGateway.ReleaseStockAsync(reservationKey, cancelReason, ct);
+        }
+        catch (RpcException ex) when (IsInfraError(ex.StatusCode))
+        {
+            OrderMetrics.InventoryGrpcClientErrorsTotal.WithLabels("ReleaseStock", ex.StatusCode.ToString()).Inc();
+            throw new AppException(503, OrderErrorCodes.InventoryUnavailable,
+                "Khong the giai phong ton kho do dich vu Inventory khong phan hoi.",
+                new { order_id = order.Id, grpc_status = ex.StatusCode.ToString() });
+        }
+
+        OrderStateMachine.Transition(order, OrderStatus.CANCELLED);
+        await repo.SaveTransitionAsync(order, ct);
+        await RefreshStatusGaugeAsync(ct);
+
+        logger.LogInformation("Order CANCELLED orderId={OrderId} reason={Reason}", reservationKey, cancelReason);
         return Map(order);
     }
 
@@ -176,10 +274,12 @@ public sealed class OrderService(
         }
         catch (RpcException ex) when (ex.StatusCode == StatusCode.InvalidArgument)
         {
+            OrderMetrics.InventoryGrpcClientErrorsTotal.WithLabels("ListProducts", ex.StatusCode.ToString()).Inc();
             throw new AppException(400, OrderErrorCodes.ValidationError, ex.Status.Detail);
         }
         catch (RpcException ex) when (IsInfraError(ex.StatusCode))
         {
+            OrderMetrics.InventoryGrpcClientErrorsTotal.WithLabels("ListProducts", ex.StatusCode.ToString()).Inc();
             throw new AppException(503, OrderErrorCodes.InventoryUnavailable,
                 "Dich vu ton kho tam thoi khong phan hoi.",
                 new { grpc_status = ex.StatusCode.ToString() });
@@ -194,6 +294,26 @@ public sealed class OrderService(
         return Map(order);
     }
 
+    private async Task RecordOrderOutcomeAsync(string status, TimeSpan elapsed, CancellationToken ct)
+    {
+        OrderMetrics.OrdersCreatedTotal.WithLabels(status).Inc();
+        OrderMetrics.OrderCreateDurationSeconds.Observe(elapsed.TotalSeconds);
+        await RefreshStatusGaugeAsync(ct);
+    }
+
+    private async Task RefreshStatusGaugeAsync(CancellationToken ct)
+    {
+        try
+        {
+            var counts = await repo.GetStatusCountsAsync(ct);
+            OrderMetrics.SetAllStatusCounts(counts);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed refreshing orders_by_status gauge");
+        }
+    }
+
     private async Task TryCompensateReleaseAsync(string reservationKey, string reason)
     {
         try
@@ -202,6 +322,7 @@ public sealed class OrderService(
         }
         catch (Exception ex)
         {
+            OrderMetrics.InventoryGrpcClientErrorsTotal.WithLabels("ReleaseStock", "COMPENSATION_FAILED").Inc();
             logger.LogError(ex, "Compensation ReleaseStock failed for {OrderId}", reservationKey);
         }
     }

@@ -145,5 +145,12 @@ public sealed class OrderRepository(OrderDbContext db)
         db.Orders
             .Include(o => o.Items.OrderBy(i => i.Id))
             .FirstOrDefaultAsync(o => o.Id == id, ct);
+
+    public async Task<Dictionary<string, int>> GetStatusCountsAsync(CancellationToken ct = default) =>
+        await db.Orders
+            .AsNoTracking()
+            .GroupBy(o => o.Status)
+            .Select(g => new { Status = g.Key, Count = g.Count() })
+            .ToDictionaryAsync(x => x.Status, x => x.Count, ct);
 }
 
