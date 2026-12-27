@@ -36,7 +36,7 @@ public interface IInventoryGateway
     Task<CheckStockResponse> CheckStockAsync(string orderRef, IReadOnlyList<(long ProductId, int Quantity)> items, CancellationToken ct = default);
     Task<ReserveStockResponse> ReserveStockAsync(string orderKey, IReadOnlyList<(long ProductId, int Quantity)> items, CancellationToken ct = default);
     Task<ReleaseStockResponse> ReleaseStockAsync(string orderKey, string reason, CancellationToken ct = default);
-    Task<ListProductsResponse> ListProductsAsync(int page, int pageSize, string? keyword, bool inStockOnly, CancellationToken ct = default);
+    Task<ListProductsResponse> ListProductsAsync(int page, int pageSize, string? keyword, bool inStockOnly, string? sort = null, CancellationToken ct = default);
 }
 
 // 3.5: gRPC Client Gateway áp dụng Deadline 2-3 giây cho mọi lời gọi tới Inventory
@@ -51,6 +51,7 @@ public sealed class GrpcInventoryGateway(
         int pageSize,
         string? keyword,
         bool inStockOnly,
+        string? sort = null,
         CancellationToken ct = default)
     {
         var req = new ListProductsRequest
@@ -58,7 +59,8 @@ public sealed class GrpcInventoryGateway(
             Page = page,
             PageSize = pageSize,
             Keyword = keyword ?? string.Empty,
-            InStockOnly = inStockOnly
+            InStockOnly = inStockOnly,
+            Sort = sort ?? string.Empty
         };
 
         return await client.ListProductsAsync(

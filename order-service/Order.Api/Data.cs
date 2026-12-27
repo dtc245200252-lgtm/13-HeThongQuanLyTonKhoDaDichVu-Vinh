@@ -146,6 +146,54 @@ public sealed class OrderRepository(OrderDbContext db)
             .Include(o => o.Items.OrderBy(i => i.Id))
             .FirstOrDefaultAsync(o => o.Id == id, ct);
 
+    public async Task<(IReadOnlyList<OrderEntity> Items, int Total)> GetPagedAsync(
+        int page,
+        int pageSize,
+        string? status,
+        string? customerId,
+        DateTimeOffset? from,
+        DateTimeOffset? to,
+        CancellationToken ct = default)
+    {
+        var query = db.Orders.AsNoTracking().Include(o => o.Items).AsQueryable();
+
+        if (!string.IsNullOrWhiteSpace(status))
+        {
+            var normalized = status.Trim().ToUpperInvariant();
+            query = query.Where(o => o.Status == normalized);
+        }
+
+        if (!string.IsNullOrWhiteSpace(customerId))
+        {
+            var cid = customerId.Trim();
+            query = query.Where(o => o.CustomerId == cid);
+        }
+
+        if (from.HasValue)
+            query = query.Where(o => o.CreatedAt >= from.Value);
+
+        if (to.HasValue)
+            query = query.Where(o => o.CreatedAt <= to.Value);
+
+        var total = await query.CountAsync(ct);
+        var items = await query
+            .OrderByDescending(o => o.CreatedAt)
+            .ThenByDescending(o => o.Id)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .ToListAsync(ct);
+
+        return (items, total);
+    }
+
+    public Task<List<OrderEntity>> GetExpiredPendingAsync(DateTimeOffset cutoff, CancellationToken ct = default) =>
+        db.Orders
+            .Include(o => o.Items)
+            .Where(o => o.Status == "PENDING" && o.CreatedAt <= cutoff)
+            .OrderBy(o => o.CreatedAt)
+            .Take(100)
+            .ToListAsync(ct);
+
     public async Task<Dictionary<string, int>> GetStatusCountsAsync(CancellationToken ct = default) =>
         await db.Orders
             .AsNoTracking()

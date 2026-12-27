@@ -72,7 +72,7 @@ Hệ thống phân tán gồm **Order Service** và **Inventory Service** giao t
 | **Order Service (REST)** | `8080` | `http://localhost:8080/docs` | Giao diện Scalar đặt hàng `POST /orders`, `/health`, `/metrics` |
 | **Inventory DB (PostgreSQL 17)** | `5434` | `localhost:5434` (`inventory_db`) | `inventory_user` / `inventory_pass_2026` (Đã gắn vào `pgAdmin 4`) |
 | **Order DB (PostgreSQL 17)** | `5433` | `localhost:5433` (`order_db`) | `order_user` / `order_pass_2026` (Đã gắn vào `pgAdmin 4`) |
-| **Grafana Dashboard & Log** | `3000` | `http://localhost:3000` | `admin` / `ictu_inventory_2026` (`Container Overview`, `Inventory Service`, `Order Service`) |
+| **Grafana Dashboard & Log** | `3000` | `http://localhost:3000` | `admin` / `ictu_inventory_2026` (4 Dashboards: chốt tại `/d/sprint4-system-overview`) |
 | **Prometheus Targets** | `9091` | `http://localhost:9091/targets` | Kiểm tra các scrape jobs `UP` |
 | **cAdvisor** | `8082` | `http://localhost:8082` | Theo dõi CPU/RAM/Network/Disk container |
 | **Loki** | `3100` | `http://localhost:3100` | Lưu trữ JSON log 7 ngày |
@@ -121,5 +121,14 @@ dotnet test InventorySystem.slnx
   - **3.12 – 3.16 (Giám sát, Kiểm thử & Demo):** Prometheus **4/4 targets `UP`** (thêm scrape job `order-service`, `orders_created_total`, `order_create_duration_seconds`, `inventory_grpc_client_errors_total`, `orders_by_status`); Dashboard Grafana **`"Order Service"`** (`/d/sprint3-order-service`); **`33/33 PASS`** (`17` Inventory + `16` Order); hoàn thành Demo thực tế (đặt `201`, thiếu hàng `422`, hủy đơn hoàn kho, tắt Inventory thấy `503`).
 - **Thao tác pgAdmin 4:** Không chỉnh sửa tay dữ liệu nào trong Sprint 3 (dữ liệu sinh tự động qua luồng API/gRPC).
 
-### Sprint 4 — Tra cứu, Giám sát hoàn chỉnh, Chịu tải & Hồ sơ Bảo vệ *(Chờ triển khai)*
-- Báo cáo chi tiết cập nhật tại `docs/03-sprint-reports/sprint-4-report.md`; Slide & Word ICTU tại `docs/04-defense-ictu/`.
+### Sprint 4 — Tra cứu, Giám sát hoàn chỉnh, Chịu tải & Hồ sơ Bảo vệ *(HOÀN THÀNH 17/17 — TỔNG DỰ ÁN: 65/65)*
+- **Chi tiết báo cáo:** Xem tại `docs/03-sprint-reports/sprint-4-report.md`.
+- **Kết quả chính:**
+  - **4.1 – 4.6 (Hoàn thiện API & Dọn đơn quá hạn):** `GET /orders` (phân trang, lọc `status`/`customerId`/`from`/`to`, mới nhất trước); `GET /products` hỗ trợ `sort`; `PendingOrderCleanupJob` quét dọn đơn `PENDING` quá 5 phút (`orders_expired_cleaned_total`); 4 sơ đồ tuần tự tại `docs/01-architecture/sequence-flows.md`.
+  - **4.7 – 4.10 (Kiểm thử E2E & Chịu tải `k6` 150 VUs):** **`35/35 PASS`** (`17` Inventory + `18` Order). Chạy **`k6` 150 VUs đồng thời** trên `SKU-K6-LOAD` (tồn kho = `20`) → đúng **`20` đơn `201`**, **`130` đơn `422`**, **`0` lỗi 5xx**, `p95 = 4.88s`, `DB: available=0, reserved=20` (**không bán lố**).
+  - **4.11 – 4.13 (Dashboard tổng hợp & Cảnh báo):** Dashboard **`"System Overview"`** (`/d/sprint4-system-overview`); **5 Prometheus Alert Rules** (`infra/prometheus/alert-rules.yml`), đã kiểm chứng tắt `inventory-service` kích hoạt `ServiceDown [state=pending]`.
+  - **4.14 – 4.17 (Tài liệu, Word ICTU & Slide bảo vệ):** Hoàn tất tại `docs/04-defense-ictu/`:
+    - Slide bảo vệ 12 trang: **`Slide_BaoVe_DeTai13.pptx`**
+    - Báo cáo Word chuẩn form ICTU: **`BaoCao_DeTai13_ICTU.docx`**
+    - Kịch bản Demo 10 phút: `kich-ban-demo-10-phut.md`, `deploy.md`, `security-checklist.md`.
+- **Thao tác pgAdmin 4:** Không chỉnh sửa tay dữ liệu; tạo SP `SKU-K6-LOAD` qua API `:8081` và đối chiếu `20` dòng `RESERVED` trong `inventory_db`.

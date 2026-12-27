@@ -27,6 +27,10 @@ public static class OrderMetrics
         "Tong so loi khi Order Service goi Inventory qua gRPC.",
         new CounterConfiguration { LabelNames = ["method", "code"] });
 
+    public static readonly Counter OrdersExpiredCleanedTotal = Metrics.CreateCounter(
+        "orders_expired_cleaned_total",
+        "Tong so don hang PENDING qua han da duoc job tu dong don dep.");
+
     public static readonly Gauge OrdersByStatusGauge = Metrics.CreateGauge(
         "orders_by_status",
         "So luong don hang hien tai theo trang thai.",
@@ -255,9 +259,69 @@ public sealed class OrderService(
         return Map(order);
     }
 
+    // 4.1: API danh sách đơn hàng có phân trang, lọc status/customer_id/khoảng ngày, mới nhất trước
+    public async Task<OrderListResponse> ListOrdersAsync(
+        int page,
+        int pageSize,
+        string? status,
+        string? customerId,
+        DateTimeOffset? from,
+        DateTimeOffset? to,
+        CancellationToken ct = default)
+    {
+        if (page < 1 || pageSize is < 1 or > 100)
+            throw new AppException(400, OrderErrorCodes.ValidationError, "Tham so phan trang khong hop le.",
+                new { page = "page phai >= 1", page_size = "page_size phai trong khoang 1..100" });
+
+        if (!string.IsNullOrWhiteSpace(status) && !Enum.TryParse<OrderStatus>(status.Trim(), true, out _))
+            throw new AppException(400, OrderErrorCodes.ValidationError,
+                $"Trang thai '{status}' khong hop le (PENDING|CONFIRMED|REJECTED|CANCELLED).");
+
+        if (from.HasValue && to.HasValue && from.Value > to.Value)
+            throw new AppException(400, OrderErrorCodes.ValidationError, "Khoang ngay khong hop le (from > to).");
+
+        var (items, total) = await repo.GetPagedAsync(page, pageSize, status, customerId, from, to, ct);
+        var totalPages = total == 0 ? 0 : (int)Math.Ceiling(total / (double)pageSize);
+        return new OrderListResponse(items.Select(Map).ToList(), page, pageSize, total, totalPages);
+    }
+
+    // 4.5: Dọn các đơn PENDING quá hạn: gọi ReleaseStock & chuyển REJECTED (PENDING_TIMEOUT)
+    public async Task<int> CleanupExpiredPendingOrdersAsync(TimeSpan olderThan, CancellationToken ct = default)
+    {
+        var cutoff = DateTimeOffset.UtcNow.Subtract(olderThan);
+        var expired = await repo.GetExpiredPendingAsync(cutoff, ct);
+        if (expired.Count == 0) return 0;
+
+        var cleaned = 0;
+        foreach (var order in expired)
+        {
+            var reservationKey = $"ORD-{order.Id}";
+            try
+            {
+                await inventoryGateway.ReleaseStockAsync(reservationKey, "PENDING_TIMEOUT", ct);
+            }
+            catch (RpcException ex) when (IsInfraError(ex.StatusCode))
+            {
+                OrderMetrics.InventoryGrpcClientErrorsTotal.WithLabels("ReleaseStock", ex.StatusCode.ToString()).Inc();
+                logger.LogWarning("Skip cleaning {OrderId}: Inventory unavailable ({Code})", reservationKey, ex.StatusCode);
+                continue;
+            }
+
+            OrderStateMachine.Transition(order, OrderStatus.REJECTED, "PENDING_TIMEOUT");
+            await repo.SaveTransitionAsync(order, ct);
+            OrderMetrics.OrdersExpiredCleanedTotal.Inc();
+            cleaned++;
+        }
+
+        if (cleaned > 0)
+            await RefreshStatusGaugeAsync(ct);
+
+        return cleaned;
+    }
+
     // GET /products: Order API lấy danh sách sản phẩm + tồn kho qua gRPC (không đọc trực tiếp Inventory DB)
     public async Task<ProductListResponse> ListProductsAsync(
-        int page, int pageSize, string? keyword, bool inStockOnly, CancellationToken ct = default)
+        int page, int pageSize, string? keyword, bool inStockOnly, string? sort = null, CancellationToken ct = default)
     {
         if (page < 1 || pageSize is < 1 or > 100)
             throw new AppException(400, OrderErrorCodes.ValidationError, "Tham so phan trang khong hop le.",
@@ -265,7 +329,7 @@ public sealed class OrderService(
 
         try
         {
-            var resp = await inventoryGateway.ListProductsAsync(page, pageSize, keyword, inStockOnly, ct);
+            var resp = await inventoryGateway.ListProductsAsync(page, pageSize, keyword, inStockOnly, sort, ct);
             var items = resp.Items.Select(p => new ProductStockResponse(
                 p.ProductId, p.Sku, p.Name, Math.Round((decimal)p.Price, 2),
                 string.IsNullOrEmpty(p.Description) ? null : p.Description,

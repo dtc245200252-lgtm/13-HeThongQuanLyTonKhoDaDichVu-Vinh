@@ -58,6 +58,7 @@ builder.Services
 builder.Services.AddScoped<IInventoryGateway, GrpcInventoryGateway>();
 builder.Services.AddScoped<OrderRepository>();
 builder.Services.AddScoped<OrderService>();
+builder.Services.AddHostedService<PendingOrderCleanupJob>();
 builder.Services.AddOpenApi();
 
 var app = builder.Build();
@@ -93,6 +94,18 @@ app.MapGet("/health", () => Results.Ok(new
 
 var orders = app.MapGroup("/orders").WithTags("Orders");
 
+// 4.1: API danh sách đơn hàng GET /orders có phân trang, lọc status, customer_id, khoảng ngày
+orders.MapGet("", async (
+    OrderService svc,
+    int page = 1,
+    int pageSize = 20,
+    string? status = null,
+    string? customerId = null,
+    DateTimeOffset? from = null,
+    DateTimeOffset? to = null,
+    CancellationToken ct = default) =>
+    Results.Ok(await svc.ListOrdersAsync(page, pageSize, status, customerId, from, to, ct)));
+
 // 3.4: API tạo đơn hàng POST /orders trả 201 kèm order_id và trạng thái
 orders.MapPost("", async (CreateOrderRequest req, OrderService svc, CancellationToken ct) =>
 {
@@ -107,10 +120,10 @@ orders.MapGet("/{id:long}", async (long id, OrderService svc, CancellationToken 
 orders.MapPost("/{id:long}/cancel", async (long id, CancelOrderRequest? req, OrderService svc, CancellationToken ct) =>
     Results.Ok(await svc.CancelOrderAsync(id, req?.Reason, ct)));
 
-// Theo đề: GET /products - sản phẩm kèm tồn kho hiện tại, lấy qua gRPC từ Inventory Service
+// Theo đề & 4.4: GET /products - sản phẩm kèm tồn kho hiện tại, lọc, sắp xếp qua gRPC từ Inventory Service
 app.MapGet("/products", async (OrderService svc, int page = 1, int pageSize = 20, string? keyword = null,
-        bool inStock = false, CancellationToken ct = default) =>
-    Results.Ok(await svc.ListProductsAsync(page, pageSize, keyword, inStock, ct))).WithTags("Products");
+        bool inStock = false, string? sort = null, CancellationToken ct = default) =>
+    Results.Ok(await svc.ListProductsAsync(page, pageSize, keyword, inStock, sort, ct))).WithTags("Products");
 
 app.Run();
 

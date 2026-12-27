@@ -102,6 +102,7 @@ message ListProductsRequest {
   int32 page_size = 2;
   string keyword = 3;
   bool in_stock_only = 4;
+  string sort = 5;
 }
 
 message ListProductsResponse {

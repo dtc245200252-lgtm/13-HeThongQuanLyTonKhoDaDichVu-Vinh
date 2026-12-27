@@ -432,7 +432,17 @@ public sealed class InventoryGrpcService(InventoryDbContext db, ILogger<Inventor
             query = query.Where(i => i.AvailableQty > 0);
 
         var total = await query.CountAsync(ct);
-        var rows = await query.OrderBy(i => i.ProductId).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
+        query = request.Sort.Trim().ToLowerInvariant() switch
+        {
+            "name" or "name_asc" => query.OrderBy(i => i.Product!.Name),
+            "name_desc" => query.OrderByDescending(i => i.Product!.Name),
+            "price_asc" => query.OrderBy(i => i.Product!.Price),
+            "price_desc" => query.OrderByDescending(i => i.Product!.Price),
+            "stock_asc" => query.OrderBy(i => i.AvailableQty),
+            "stock_desc" => query.OrderByDescending(i => i.AvailableQty),
+            _ => query.OrderBy(i => i.ProductId)
+        };
+        var rows = await query.Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
 
         var response = new ListProductsResponse
         {

@@ -209,5 +209,63 @@ public sealed class IntegrationTests : IAsyncLifetime
         var badCancel = await _client.PostAsJsonAsync($"/orders/{rejOrderId}/cancel", new CancelOrderRequest("Thu huy"));
         Assert.Equal(HttpStatusCode.Conflict, badCancel.StatusCode);
     }
+
+    [Fact]
+    public async Task ListOrders_SupportsPagingStatusCustomerFilterAndNewestFirst_Task4_1()
+    {
+        var r1 = await _client.PostAsJsonAsync("/orders", new CreateOrderRequest("CUST-LIST-A",
+            [new CreateOrderItemRequest(1, 1)]));
+        Assert.Equal(HttpStatusCode.Created, r1.StatusCode);
+
+        var r2 = await _client.PostAsJsonAsync("/orders", new CreateOrderRequest("CUST-LIST-B",
+            [new CreateOrderItemRequest(4, 1)]));
+        Assert.Equal(HttpStatusCode.Created, r2.StatusCode);
+
+        var all = await _client.GetFromJsonAsync<OrderListResponse>("/orders?page=1&pageSize=10");
+        Assert.NotNull(all);
+        Assert.True(all.TotalItems >= 2);
+        // Sắp xếp mới nhất trước
+        Assert.True(all.Items[0].CreatedAt >= all.Items[1].CreatedAt);
+
+        var onlyB = await _client.GetFromJsonAsync<OrderListResponse>("/orders?customerId=CUST-LIST-B&status=CONFIRMED");
+        Assert.NotNull(onlyB);
+        Assert.Single(onlyB.Items);
+        Assert.Equal("CUST-LIST-B", onlyB.Items[0].CustomerId);
+
+        var badStatus = await _client.GetAsync("/orders?status=INVALID_STATUS");
+        Assert.Equal(HttpStatusCode.BadRequest, badStatus.StatusCode);
+    }
+
+    [Fact]
+    public async Task CleanupExpiredPendingOrders_ReleasesStockAndMarksRejected_Task4_5()
+    {
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<OrderDbContext>();
+        var stale = new OrderEntity
+        {
+            CustomerId = "CUST-STALE-PENDING",
+            Status = OrderStatus.PENDING.ToString(),
+            TotalAmount = 100000m,
+            CreatedAt = DateTimeOffset.UtcNow.AddMinutes(-15),
+            UpdatedAt = DateTimeOffset.UtcNow.AddMinutes(-15)
+        };
+        db.Orders.Add(stale);
+        await db.SaveChangesAsync();
+
+        var releasesBefore = _mockState.ReleaseCalls;
+        var svc = scope.ServiceProvider.GetRequiredService<OrderService>();
+        var cleaned = await svc.CleanupExpiredPendingOrdersAsync(TimeSpan.FromMinutes(5));
+
+        Assert.Equal(1, cleaned);
+        Assert.Equal(releasesBefore + 1, _mockState.ReleaseCalls);
+        Assert.Equal($"ORD-{stale.Id}", _mockState.LastReleasedOrderId);
+
+        var refreshed = await _client.GetFromJsonAsync<OrderResponse>($"/orders/{stale.Id}");
+        Assert.Equal("REJECTED", refreshed!.Status);
+        Assert.Equal("PENDING_TIMEOUT", refreshed.RejectReason);
+
+        var metricsBody = await _client.GetStringAsync("/metrics");
+        Assert.Contains("orders_expired_cleaned_total", metricsBody);
+    }
 }
 
