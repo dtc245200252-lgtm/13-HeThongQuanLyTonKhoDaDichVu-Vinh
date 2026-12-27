@@ -1,0 +1,121 @@
+{
+  "annotations": { "list": [] },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "id": 1,
+      "title": "Service Status (UP / DOWN)",
+      "type": "stat",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 5, "w": 8, "x": 0, "y": 0 },
+      "options": { "colorMode": "background", "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "type": "value", "options": { "0": { "text": "DOWN", "color": "red" }, "1": { "text": "UP", "color": "green" } } }
+          ]
+        },
+        "overrides": []
+      },
+      "targets": [
+        { "expr": "up{job=~\"order-service|inventory-service\"}", "legendFormat": "{{job}}", "refId": "A" }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Orders / min by Status",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 5, "w": 8, "x": 8, "y": 0 },
+      "fieldConfig": { "defaults": { "unit": "opm" }, "overrides": [] },
+      "targets": [
+        { "expr": "sum by (status) (rate(orders_created_total{job=\"order-service\"}[1m])) * 60", "legendFormat": "{{status}}", "refId": "A" }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "HTTP 5xx Error Rate (%)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 5, "w": 8, "x": 16, "y": 0 },
+      "fieldConfig": { "defaults": { "unit": "percent", "min": 0 }, "overrides": [] },
+      "targets": [
+        {
+          "expr": "(sum by (job) (rate(http_requests_received_total{code=~\"5..\"}[5m])) / clamp_min(sum by (job) (rate(http_requests_received_total[5m])), 1e-9)) * 100",
+          "legendFormat": "{{job}} 5xx %",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "End-to-End Order Creation p95 Latency (s)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 5 },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "targets": [
+        { "expr": "histogram_quantile(0.95, sum by (le) (rate(order_create_duration_seconds_bucket{job=\"order-service\"}[5m])))", "legendFormat": "p95 Order Create", "refId": "A" },
+        { "expr": "histogram_quantile(0.95, sum by (le) (rate(grpc_server_handling_seconds_bucket{job=\"inventory-service\",method=\"ReserveStock\"}[5m])))", "legendFormat": "p95 gRPC Reserve", "refId": "B" }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Container CPU Usage (%)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 5 },
+      "fieldConfig": { "defaults": { "unit": "percent" }, "overrides": [] },
+      "targets": [
+        { "expr": "sum by (name) (rate(container_cpu_usage_seconds_total{name=~\"order-service|inventory-service|order-db|inventory-db\"}[1m])) * 100", "legendFormat": "{{name}}", "refId": "A" }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Container Memory Working Set (MB)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 5 },
+      "fieldConfig": { "defaults": { "unit": "decmbytes" }, "overrides": [] },
+      "targets": [
+        { "expr": "sum by (name) (container_memory_working_set_bytes{name=~\"order-service|inventory-service|order-db|inventory-db\"}) / 1024 / 1024", "legendFormat": "{{name}}", "refId": "A" }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Active Reservations & Orders by Status",
+      "type": "stat",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 6, "w": 12, "x": 0, "y": 12 },
+      "targets": [
+        { "expr": "orders_by_status{job=\"order-service\"}", "legendFormat": "Order {{status}}", "refId": "A" },
+        { "expr": "stock_active_reservations{job=\"inventory-service\"}", "legendFormat": "Active Reservations", "refId": "B" },
+        { "expr": "orders_expired_cleaned_total{job=\"order-service\"}", "legendFormat": "Cleaned Expired PENDING", "refId": "C" }
+      ]
+    },
+    {
+      "id": 8,
+      "title": "Recent Error & Warning Logs (Order + Inventory via Loki)",
+      "type": "logs",
+      "datasource": { "type": "loki", "uid": "loki" },
+      "gridPos": { "h": 6, "w": 12, "x": 12, "y": 12 },
+      "options": { "showTime": true, "showLabels": true, "wrapLogMessage": true, "sortOrder": "Descending" },
+      "targets": [
+        { "expr": "{service=~\"order-service|inventory-service\", level=~\"WARN|ERROR\"}", "refId": "A" }
+      ]
+    }
+  ],
+  "refresh": "10s",
+  "schemaVersion": 39,
+  "tags": ["sprint4", "system-overview", "final"],
+  "templating": { "list": [] },
+  "time": { "from": "now-15m", "to": "now" },
+  "title": "System Overview",
+  "uid": "sprint4-system-overview",
+  "version": 1
+}
+

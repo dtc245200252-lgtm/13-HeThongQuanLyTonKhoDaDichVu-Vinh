@@ -128,3 +128,10 @@ public sealed record ProductListResponse(
     [property: JsonPropertyName("page_size")] int PageSize,
     [property: JsonPropertyName("total_items")] int TotalItems,
     [property: JsonPropertyName("total_pages")] int TotalPages);
+
+public sealed record OrderListResponse(
+    [property: JsonPropertyName("items")] IReadOnlyList<OrderResponse> Items,
+    [property: JsonPropertyName("page")] int Page,
+    [property: JsonPropertyName("page_size")] int PageSize,
+    [property: JsonPropertyName("total_items")] int TotalItems,
+    [property: JsonPropertyName("total_pages")] int TotalPages);
