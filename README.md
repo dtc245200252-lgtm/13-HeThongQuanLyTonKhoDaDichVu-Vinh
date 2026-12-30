@@ -1,4 +1,7 @@
-# Đề tài 13: Hệ thống Quản lý Tồn kho Đa dịch vụ
+# Đề tài 13: Hệ thống quản lý hàng tồn kho đa dịch vụ
+
+- **Tên:** Thào Quang Vinh
+- **MSV:** DTC245200252
 
 Hệ thống phân tán gồm **Order Service** và **Inventory Service** giao tiếp qua **gRPC** (mỗi dịch vụ một CSDL PostgreSQL độc lập), tích hợp giám sát toàn diện bằng **Prometheus, Grafana, cAdvisor, Loki & Promtail**.
 
